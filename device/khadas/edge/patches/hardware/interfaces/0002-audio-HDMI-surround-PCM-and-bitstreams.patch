@@ -31,8 +31,8 @@ HdmiFormats.h has the ELD and sample layout code, tested on the build machine
  .../aidl/default/include/core-impl/ModulePrimary.h |   9 +
  .../aidl/default/include/core-impl/StreamPrimary.h |  46 ++-
  audio/aidl/default/primary/HdmiFormats.h           | 225 ++++++++++++++
- audio/aidl/default/primary/StreamPrimary.cpp       | 339 ++++++++++++++++++++-
- 5 files changed, 761 insertions(+), 18 deletions(-)
+ audio/aidl/default/primary/StreamPrimary.cpp       | 342 ++++++++++++++++++++-
+ 5 files changed, 764 insertions(+), 18 deletions(-)
 
 diff --git a/audio/aidl/default/ModulePrimary.cpp b/audio/aidl/default/ModulePrimary.cpp
 index 0419628..84f60b3 100755
@@ -582,7 +582,7 @@ index 0000000..4010eed
 +
 +}  // namespace aidl::android::hardware::audio::core::primary::hdmi
 diff --git a/audio/aidl/default/primary/StreamPrimary.cpp b/audio/aidl/default/primary/StreamPrimary.cpp
-index 04da328..dcd2b17 100755
+index 04da328..36c0f69 100755
 --- a/audio/aidl/default/primary/StreamPrimary.cpp
 +++ b/audio/aidl/default/primary/StreamPrimary.cpp
 @@ -15,6 +15,8 @@
@@ -594,12 +594,11 @@ index 04da328..dcd2b17 100755
  
  #define LOG_TAG "AHAL_StreamPrimary"
  #include <android-base/logging.h>
-@@ -22,43 +24,330 @@
+@@ -22,43 +24,333 @@
  #include <audio_utils/clock.h>
  #include <error/Result.h>
  #include <error/expected_utils.h>
 +#include <sound/asound.h>
-+#include <sound/asoundef.h>
  
 +#include "HdmiFormats.h"
  #include "PrimaryMixer.h"
@@ -628,6 +627,10 @@ index 04da328..dcd2b17 100755
 +// samples in 32-bit slots, B P C U V first or B last; 3: the bare 16-bit carrier.
 +// 0 is for ModulePrimary: stereo PCM only.
 +constexpr char kSurroundProperty[] = "persist.vendor.edge1.hdmi_surround";
++
++// IEC 60958 channel status, byte 0: the samples are not linear PCM. alsa-lib has it in
++// asoundef.h, which Android does not ship.
++constexpr unsigned char kChannelStatusNonAudio = 1 << 1;
 +
 +// How long to wait after the PCM could not be opened.
 +constexpr int64_t kRetryNs = 500'000'000;
@@ -672,11 +675,11 @@ index 04da328..dcd2b17 100755
 +        if (ctl == nullptr) return false;
 +        struct snd_aes_iec958 iec = {};
 +        if (mixer_ctl_get_array(ctl, &iec, 1) != 0) return false;
-+        if (((iec.status[0] & IEC958_AES0_NONAUDIO) != 0) == nonAudio) return true;
++        if (((iec.status[0] & kChannelStatusNonAudio) != 0) == nonAudio) return true;
 +        if (nonAudio) {
-+            iec.status[0] |= IEC958_AES0_NONAUDIO;
++            iec.status[0] |= kChannelStatusNonAudio;
 +        } else {
-+            iec.status[0] &= ~IEC958_AES0_NONAUDIO;
++            iec.status[0] &= ~kChannelStatusNonAudio;
 +        }
 +        return mixer_ctl_set_array(ctl, &iec, 1) == 0;
 +    }
@@ -931,7 +934,7 @@ index 04da328..dcd2b17 100755
      } else {
          LOG(DEBUG) << __func__ << ": skipping transfer (" << frameCount << " frames)";
          *actualFrameCount = frameCount;
-@@ -87,9 +376,21 @@ StreamPrimary::StreamPrimary(StreamContext* context, const Metadata& metadata)
+@@ -87,9 +379,21 @@ StreamPrimary::StreamPrimary(StreamContext* context, const Metadata& metadata)
      return ::android::OK;
  }
  
@@ -954,7 +957,7 @@ index 04da328..dcd2b17 100755
      return ::android::OK;
  }
  
-@@ -184,7 +485,10 @@ StreamOutPrimary::StreamOutPrimary(StreamContext&& context, const SourceMetadata
+@@ -184,7 +488,10 @@ StreamOutPrimary::StreamOutPrimary(StreamContext&& context, const SourceMetadata
                                     const std::optional<AudioOffloadInfo>& offloadInfo)
      : StreamOut(std::move(context), offloadInfo),
        StreamSwitcher(&mContextInstance, sourceMetadata),
@@ -966,7 +969,7 @@ index 04da328..dcd2b17 100755
  
  bool StreamOutPrimary::useStubStream(const AudioDevice& device) {
      static const bool kSimulateOutput =
-@@ -226,13 +530,14 @@ std::unique_ptr<StreamCommonInterfaceEx> StreamOutPrimary::createNewStream(
+@@ -226,13 +533,14 @@ std::unique_ptr<StreamCommonInterfaceEx> StreamOutPrimary::createNewStream(
                  new InnerStreamWrapper<StreamStub>(context, metadata));
      }
      return std::unique_ptr<StreamCommonInterfaceEx>(
@@ -982,7 +985,7 @@ index 04da328..dcd2b17 100755
      RETURN_STATUS_IF_ERROR(primary::PrimaryMixer::getInstance().getVolumes(_aidl_return));
      _aidl_return->resize(mChannelCount);
      RETURN_STATUS_IF_ERROR(setHwVolumeImpl(*_aidl_return));
-@@ -240,6 +545,22 @@ ndk::ScopedAStatus StreamOutPrimary::getHwVolume(std::vector<float>* _aidl_retur
+@@ -240,6 +548,22 @@ ndk::ScopedAStatus StreamOutPrimary::getHwVolume(std::vector<float>* _aidl_retur
  }
  
  ndk::ScopedAStatus StreamOutPrimary::setHwVolume(const std::vector<float>& in_channelVolumes) {
