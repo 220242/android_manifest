@@ -5,7 +5,7 @@
 # SoC:     Rockchip RK3399 - 2x Cortex-A72 + 4x Cortex-A53, Mali-T860MP4
 # Display: HDMI 2.0 (4K@60) primary, DisplayPort over USB-C secondary
 # Net:     AP6398S (Broadcom BCM4359) WiFi 5 + BT 5.0, Gigabit Ethernet
-# Kernel:  4.19.111, kedge_defconfig, rk3399-khadas-edge-android.dts
+# Kernel:  mainline 6.12, kernel/edge1_mainline.config, rk3399-khadas-edge-v.dts
 #
 
 # ---------------------------------------------------------------------------
@@ -54,10 +54,9 @@ PRODUCT_CHARACTERISTICS := tv,nosdcard
 #
 # PRODUCT_SHIPPING_API_LEVEL selects which Treble/VTS rule set applies. Setting
 # 34 would declare Edge1 an Android 14 *launch* device and pull in launch-only
-# requirements it cannot satisfy: kernel >= 5.15 (this board has 4.19.111),
-# 64-bit-only userspace, and the 14 GKI ABI. Declaring 29 keeps the correct
-# *upgrade* device rules, under which a 4.19 kernel and 32-bit vendor code are
-# both legal.
+# requirements it does not meet: the 14 GKI ABI (the kernel is mainline 6.12, not
+# an Android common kernel) and AIDL-only HALs (vintf/manifest.xml). Declaring 29
+# keeps the correct *upgrade* device rules, under which both are legal.
 # ---------------------------------------------------------------------------
 PRODUCT_SHIPPING_API_LEVEL := 29
 

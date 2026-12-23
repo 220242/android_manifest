@@ -83,6 +83,7 @@ has the full story.
 |---|---|
 | `build/verify-tree.sh` | the whole tree's consistency checks; must end `errors: 0` |
 | `build/dev/test-edge1-logcheck.py` | `build/edge1-logcheck.py` against two synthetic cards, and that the lines it reads (bootwatch, Edge1 Tools, ffmpeg_codec2) are still written that way; also run by verify-tree [13] |
+| `build/dev/test-edge1-scripts.sh` | the installer onto a disk image, `edge1-ctl` requests, bootwatch's choice of EDGE1BOOT (mksh and gdisk from apt); also run by verify-tree [15] |
 | `build/dev/check-kernel-fragment.sh <linux-6.12>` | the kernel patches apply, and every symbol in the kernel fragment takes, via the kernel's own defconfig + merge_config + olddefconfig and `scripts/dummy-tools` (seconds, no cross compiler). A miss stops the owner's Kernel stage. |
 | `build/dev/check-edge1tools.sh <android-all-14.jar>` | Edge1 Tools' resources link (aapt2) and its Java compiles against the R that comes out - what the build does to the app; Robolectric's android-all 14 stands in for the framework (the script says where to get it) |
 | `build/dev/check-kernel-build.sh <linux-6.12> <outdir> <targets>` | compiles patched kernel objects and dtbs for arm64 with clang (LLVM=1, W=1) and the device config, patches applied and taken off again; `CHECK_DTBS=y` validates a dtb against the bindings (pip install dtschema) |
@@ -290,6 +291,18 @@ not reachable from it.
   gralloc.minigbm). On the board: menus, SmartTube video on the overlay plane,
   then Dead Cells; GL_VERSION in SurfaceFlinger's dump decides whether
   ro.opengles.version can say 3.1.
+* Whole-tree review (2026-12-23), first in card 32. **Not yet run on a board**; the
+  scripts are tested off it with `build/dev/test-edge1-scripts.sh`. To check there:
+  - The installers (`install=`, adb, `flash-emmc.sh`) zero misc, metadata and the
+    start of userdata. Before, a disk that had held another system (Armbian on this
+    eMMC) or an earlier install kept its data under the new table, and Android
+    formats only blank partitions. Do not install from cards 29-31 onto such a disk.
+  - `system=nvme`: bootwatch and Edge1 Tools use the EDGE1BOOT that booted the board
+    (the card), not the copy on the SSD: `by-name/bootfs` names the SSD's.
+  - Edge1 Tools: a mode or the logs switch pressed while the previous request still
+    runs is carried out (init ignores a start of a running service).
+  - `logs=0` also switches off the Bluetooth HCI log and Wi-Fi verbose logging that
+    an earlier boot with logs had switched on for good.
 * Video, 4K60 (card 30: 35-43 fps; every layer DEVICE, the overlay at alpha 1 -
   confirmed). The frame copy into the output buffer takes 16-17 ms whether one
   thread or two do it (~0.75 GB/s, 1440p the same rate): the write-combined dumb

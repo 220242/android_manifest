@@ -1480,6 +1480,17 @@ else
 fi
 echo
 
+# --- 15. the board's scripts, off the board -------------------------------------
+# The installer onto a disk image, edge1-ctl's requests, and which EDGE1BOOT the
+# bootwatch uses when Android runs from the SSD.
+echo "[15] board scripts against stand-ins for the hardware"
+if out=$("$ROOT/build/dev/test-edge1-scripts.sh" 2>&1); then
+    while IFS= read -r l; do ok "$l"; done <<< "$out"
+else
+    while IFS= read -r l; do err "$l"; done <<< "$out"
+fi
+echo
+
 echo "=========================================="
 echo "errors: $errors   warnings: $warns"
 (( errors )) && exit 1
