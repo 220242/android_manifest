@@ -30,6 +30,8 @@
 #   - It does not touch the card it is running from.
 #   - It does not copy userdata or metadata. Android formats both on first boot;
 #     copying an encrypted /data to another device would be pointless and wrong.
+#     It does zero them (see wipe_mib below): Android formats a partition it cannot
+#     mount only if the partition starts out blank.
 #   - For nvme it does not write a bootloader, because it cannot. The RK3399
 #     BootROM's boot sources are NAND, eMMC, SPI NOR, SPI NAND, SD, UFS, I2C, SPI
 #     and USB - PCIe is not one of them. An NVMe install therefore still needs
@@ -75,6 +77,16 @@ set -u
 LAYOUT=/vendor/etc/edge1-partitions.tsv
 FIRST_PART_MIB=16
 UBOOT_SEEK_SECTORS=64
+
+# What Android formats on first boot has to be blank when it gets there: fs_mgr
+# formats a "formattable" partition only if its first 4 KiB are all zeros (or 0xff).
+# A new partition over an old system's data - Armbian on the eMMC, an earlier
+# install - is neither mountable nor blank, and the installed system would not get
+# past mounting /data or /metadata; or, on a repeated install, it would find the
+# old /data. misc, metadata: all of them. userdata: this much from its start, well
+# past both f2fs superblocks and its checkpoints, as the images have it
+# (build-images.sh).
+WIPE_MAX_MIB=64
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -256,7 +268,9 @@ fi
 # because this script just laid them out. One less thing to wait for.
 # ---------------------------------------------------------------------------
 echo "==> partition table"
-sgdisk --zap-all "$DEV" >/dev/null 2>&1 || die "sgdisk could not clear $DEV"
+# Twice if need be: on a damaged GPT sgdisk clears it and still exits non-zero.
+sgdisk --zap-all "$DEV" >/dev/null 2>&1 || sgdisk --zap-all "$DEV" >/dev/null 2>&1 \
+    || die "sgdisk could not clear $DEV"
 n=1
 start=$FIRST_PART_MIB
 while IFS="$(printf '\t')" read -r name size image; do
@@ -297,6 +311,12 @@ while IFS="$(printf '\t')" read -r name size image; do
         else
             echo "    $name: no $src on the running system, skipped" >&2
         fi
+    else
+        wipe=$size
+        [ "$wipe" -le "$WIPE_MAX_MIB" ] || wipe=$WIPE_MAX_MIB
+        printf '    %-12s first %sMiB zeroed, for Android to format\n' "$name" "$wipe"
+        dd if=/dev/zero of="$DEV" bs=1048576 seek="$start" count="$wipe" \
+           conv=notrunc,fsync || die "could not clear $name"
     fi
     if [ "$name" != "$REST_NAME" ]; then start=$(( start + size )); fi
 done < "$LAYOUT"

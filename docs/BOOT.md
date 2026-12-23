@@ -367,6 +367,15 @@ running system, read from `/proc/device-tree/chosen/u-boot,version`:
 bootloader: the BootROM has no PCIe (`arch/arm/include/asm/arch-rockchip/bootrom.h:47-59`).
 And an NVMe install needs **our** U-Boot somewhere ahead of it — Armbian's 2022.07 has
 no NVMe support at all, so its distro boot never looks there. The installer says so.
+Without it the card stays in: with `system=nvme` in its `edge1-options.txt` the kernel
+comes from the card and Android from the SSD (`edge1-install-nvme.img` sets this up by
+itself). The card's EDGE1BOOT is then the one in charge — options and `edge1-logs` — not
+the copy on the SSD.
+
+The installer zeroes `misc`, `metadata` and the start of `userdata`: Android formats a
+partition it cannot mount only when it starts out blank, and a disk that held another
+system does not. **Installer cards up to card 31 do not do this** — use them only on a
+blank disk.
 
 ## SPI NOR, later
 

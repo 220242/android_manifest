@@ -177,14 +177,6 @@ snapshot() {
     log "state written to EDGE1BOOT:edge1-logs/${OUT##*/}/$1"
 }
 
-# Temperatures, fan level, CPU and GPU clocks and the core rails' voltages, one
-# kernel log line every SYNC seconds, so dmesg.txt - and the ramoops copy that
-# survives a reset - show them right up to the end. Cards 18 and 19 reset with
-# nothing logged at 40-57C, far from the tsadc's 95C shutdown; card 19's ramoops
-# came back with bits flipped all through it, which a software reboot does not do.
-# The clocks and voltages at the last line are what says whether it is power.
-# Local variables only: the main loop's t is a global, and a "t" here once set it
-# to a temperature in millidegrees - past TIMEOUT, so the watchdog would reboot.
 # Decoder interrupts so far, rkvdec and hantro over all CPUs: one per decoded frame.
 dec_irqs() {
     grep 'video-codec' /proc/interrupts | awk '{ for (i = 2; i <= NF; i++) {
@@ -219,6 +211,14 @@ played=0
 playing=0
 irq_prev=
 
+# Temperatures, fan level, CPU and GPU clocks and the core rails' voltages, one
+# kernel log line every SYNC seconds, so dmesg.txt - and the ramoops copy that
+# survives a reset - show them right up to the end. Cards 18 and 19 reset with
+# nothing logged at 40-57C, far from the tsadc's 95C shutdown; card 19's ramoops
+# came back with bits flipped all through it, which a software reboot does not do.
+# The clocks and voltages at the last line are what says whether it is power.
+# Local variables only: the main loop's t is a global, and a "t" here once set it
+# to a temperature in millidegrees - past TIMEOUT, so the watchdog would reboot.
 thermal_line() {
     local line="" z mc c p
     for z in /sys/class/thermal/thermal_zone*; do
@@ -266,7 +266,32 @@ trap 'finish; exit 0' TERM INT
 log "sys.use_memfd=$(getprop sys.use_memfd) ro.treble.enabled=$(getprop ro.treble.enabled)" \
     "ro.vndk.version=$(getprop ro.vndk.version) ro.build.fingerprint=$(getprop ro.build.fingerprint)"
 
+# With system=nvme the kernel comes from the card (or the eMMC) and Android's
+# partitions, by-name/bootfs among them, from the SSD. The EDGE1BOOT that counts is
+# still the one boot.scr ran from: its edge1-options.txt is the file in charge and
+# the one the owner can edit on a PC, and the logs belong beside it. Found by that
+# very line in the file, the card (fe320000) before the eMMC (fe330000), as U-Boot
+# looks for them. The SSD's own copy stays the fallback.
+find_bootfs() {
+    local c p d
+    case "$(readlink -f "$DEV")" in */nvme*) ;; *) return ;; esac
+    for c in fe320000 fe330000; do
+        for p in /sys/devices/platform/$c.*/mmc_host/mmc*/mmc*/block/mmcblk*/mmcblk*p*; do
+            grep -q '^PARTNAME=bootfs$' "$p/uevent" 2> /dev/null || continue
+            d=/dev/block/${p##*/}
+            mount -t vfat -o ro "$d" "$MNT" 2> /dev/null || continue
+            if grep -q '^system=nvme' "$OPTS" 2> /dev/null; then
+                DEV=$d
+                log "Android runs from the SSD; EDGE1BOOT is ${d##*/}, which booted it"
+            fi
+            umount "$MNT"
+            case "$DEV" in "$d") return ;; esac
+        done
+    done
+}
+
 mounted=
+mkdir -p "$MNT" && find_bootfs
 mkdir -p "$MNT" && mount -t vfat -o rw,noatime "$DEV" "$MNT" && mounted=1
 [ -n "$mounted" ] || log "cannot mount $DEV; no logs on the card this boot"
 
@@ -448,6 +473,17 @@ logs_turned_off() {
     grep -q '^logs=0' "$OPTS" 2> /dev/null
 }
 
+# The debug switches this script turns on for its logs outlive it: the HCI log mode
+# is a persist property and the framework stores the Wi-Fi verbose setting. Off again
+# once the logs are off; "full" is the mark that they were on. After the boot
+# completed, when the Wi-Fi service answers. Bluetooth reads its part when it starts.
+debug_logs_on() { [ "$(getprop persist.bluetooth.btsnooplogmode)" = full ]; }
+debug_logs_off() {
+    cmd wifi set-verbose-logging disabled > /dev/null 2>&1
+    debug_logs_on && setprop persist.bluetooth.btsnooplogmode disabled
+    log "Bluetooth HCI log and Wi-Fi verbose logging off"
+}
+
 n=
 if [ -n "$mounted" ]; then
     apply_options
@@ -461,11 +497,15 @@ if [ -n "$mounted" ]; then
     if [ "$LOGS_ON" = 0 ]; then
         mount -o remount,ro "$MNT" || log "cannot remount $MNT read-only"
         log "logs=0 in edge1-options.txt: options:${OPTIONS:- none}, nothing written"
-        # zram=: after the boot completes, which nothing else here waits for.
-        if [ -n "$ZRAM_PCT" ]; then
+        # zram= and the debug switches of an earlier boot with logs: after the boot
+        # completes, which nothing else here waits for.
+        if [ -n "$ZRAM_PCT" ] || debug_logs_on; then
             i=0
             while ! completed && [ $i -lt "$TIMEOUT" ]; do sleep 5; i=$((i + 5)); done
-            completed && apply_zram
+            if completed; then
+                debug_logs_on && debug_logs_off
+                apply_zram
+            fi
         fi
         exit 0
     fi
@@ -500,8 +540,7 @@ if [ -n "$mounted" ]; then
         start_streams
         log "streaming logcat and dmesg to EDGE1BOOT:edge1-logs/${OUT##*/}"
         # Read by the stack when it starts; persist, so it holds on later boots too.
-        [ "$(getprop persist.bluetooth.btsnooplogmode)" = full ] \
-            || setprop persist.bluetooth.btsnooplogmode full
+        debug_logs_on || setprop persist.bluetooth.btsnooplogmode full
     fi
 fi
 
@@ -514,7 +553,8 @@ while :; do
     # partition mounted read-only as a boot with logs=0 does.
     if [ -n "$mounted" ] && logs_turned_off; then
         stop_streams
-        [ -n "$done_at" ] && cmd wifi set-verbose-logging disabled > /dev/null 2>&1
+        # Before the boot completed: the next boot, with logs=0, does it.
+        [ -n "$done_at" ] && debug_logs_off
         sync
         mount -o remount,ro "$MNT" || log "cannot remount $MNT read-only"
         log "logs turned off in Edge1 Tools; nothing more written"

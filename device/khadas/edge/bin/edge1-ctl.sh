@@ -168,6 +168,37 @@ write_options() {
     } > "$OPTS.new" && mv "$OPTS.new" "$OPTS"
 }
 
+# One request, "<nonce>:<what>".
+request() {
+    local r="${1#*:}" v
+    case "$r" in
+        perf:*)
+            split3 "${r#perf:}" || { log "perf: not three numbers: '$r'"; return 1; }
+            set_clocks
+            log "perf: A72 $big, A53 $little, GPU $gpu MHz"
+            if card && card_rw; then
+                write_options && log "perf: written to EDGE1BOOT:edge1-options.txt"
+                card_done
+            fi
+            ;;
+        logs-off|logs-on)
+            card || { log "$r: no EDGE1BOOT partition mounted"; return 1; }
+            v=0; [ "$r" = logs-on ] && v=1
+            card_rw && write_logs $v && log "$r: logs=$v in edge1-options.txt"
+            card_done
+            ;;
+        logs-clear)
+            card || { log "logs-clear: no EDGE1BOOT partition mounted"; return 1; }
+            # Only with the logs off: a running bootwatch writes into the folder.
+            logs_off || { log "logs-clear: the logs are on; turn them off first"; return 1; }
+            card_rw && rm -rf "$MNT/edge1-logs" && log "logs-clear: edge1-logs deleted"
+            card_done
+            ;;
+        none|'') ;;
+        *) log "unknown request '$1'"; return 1 ;;
+    esac
+}
+
 case "$1" in
     boot)
         case "$2" in none|'') exit 0 ;; esac
@@ -180,33 +211,19 @@ case "$1" in
         log "boot: A72 $big, A53 $little, GPU $gpu MHz"
         ;;
     request)
-        r="${2#*:}"
-        case "$r" in
-            perf:*)
-                split3 "${r#perf:}" || { log "perf: not three numbers: '$r'"; exit 1; }
-                set_clocks
-                log "perf: A72 $big, A53 $little, GPU $gpu MHz"
-                if card && card_rw; then
-                    write_options && log "perf: written to EDGE1BOOT:edge1-options.txt"
-                    card_done
-                fi
-                ;;
-            logs-off|logs-on)
-                card || { log "$r: no EDGE1BOOT partition mounted"; exit 1; }
-                v=0; [ "$r" = logs-on ] && v=1
-                card_rw && write_logs $v && log "$r: logs=$v in edge1-options.txt"
-                card_done
-                ;;
-            logs-clear)
-                card || { log "logs-clear: no EDGE1BOOT partition mounted"; exit 1; }
-                # Only with the logs off: a running bootwatch writes into the folder.
-                logs_off || { log "logs-clear: the logs are on; turn them off first"; exit 1; }
-                card_rw && rm -rf "$MNT/edge1-logs" && log "logs-clear: edge1-logs deleted"
-                card_done
-                ;;
-            none|'') ;;
-            *) log "unknown request '$2'"; exit 1 ;;
-        esac
+        # init does not start a service that is still running, so a request made
+        # meanwhile (each takes a second or so on the card) would be lost while the
+        # app already shows it as done. Look again until nothing new has come; of
+        # several made during one run the last counts. The bound is for a runaway.
+        req="$2" rc=0 i=0
+        while :; do
+            request "$req"; rc=$?
+            next="$(getprop sys.edge1.ctl)"
+            i=$((i + 1))
+            [ -n "$next" ] && [ "$next" != "$req" ] && [ $i -lt 20 ] || break
+            req="$next"
+        done
+        exit $rc
         ;;
     *)
         log "usage: edge1-ctl.sh boot <big:little:gpu> | request <nonce>:<what>"
