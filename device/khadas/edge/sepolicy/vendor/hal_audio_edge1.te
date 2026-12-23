@@ -1,0 +1,2 @@
+# The audio HAL reads persist.vendor.edge1.hdmi_surround (property_contexts).
+get_prop(hal_audio_default, vendor_edge1_audio_prop)

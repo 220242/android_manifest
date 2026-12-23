@@ -1158,6 +1158,12 @@ EOF
         err "audio_policy_configuration.xml breaks what the AIDL HAL and audioserver need:"
         while IFS= read -r l; do err "  $l"; done <<< "$apc_rules"
     fi
+    # Its HDMI format code, on this machine; the rest compiles only in the AOSP tree.
+    if out=$(python3 "$ROOT/build/dev/test-hdmi-formats.py" 2>&1); then
+        ok "$out"
+    else
+        while IFS= read -r l; do err "test-hdmi-formats: $l"; done <<< "$out"
+    fi
 fi
 echo
 

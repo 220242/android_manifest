@@ -1,0 +1,147 @@
+drm/bridge: dw-hdmi: compressed audio (IEC 61937) over I2S
+
+Khadas Edge1, Android 14 on mainline 6.12. Applied to kernel/mainline by
+build/build-kernel.sh before every build (device/khadas/edge/kernel/patches/).
+
+hdmi-codec knows about compressed audio - "IEC958 Playback Default" with the
+non-audio bit - but dw-hdmi's I2S side ignores the bit: AUD_CONF2 is never
+written, so the controller sends every stream as linear PCM and a receiver
+either plays Dolby and DTS as noise or stays silent.
+
+With the bit set, a 32-bit stream is now taken as IEC 60958 samples which carry
+their own P, C, U and V bits (AUD_CONF1 width 21, AUD_CONF2 NLPCM, or HBR for
+8 channels), and a 16-bit one as the bare carrier with those bits inserted by
+the controller. PCM streams get the AUD_CONF2 the controller had at probe,
+which is what they play with today.
+
+The register bits are the ones the mainline list patches and the controller's
+siblings use; the RK3399's manual was not at hand. Not yet run on the board.
+
+And hdmi-codec: the ELD constraint on the rate and the channels is the sink's
+PCM limits; a compressed stream is no longer held to it. E-AC-3 is carried at
+192 kHz, which many TVs do not take as PCM. Used by the audio HAL
+(patches/hardware/interfaces/0002).
+
+diff --git a/drivers/gpu/drm/bridge/synopsys/dw-hdmi-audio.h b/drivers/gpu/drm/bridge/synopsys/dw-hdmi-audio.h
+index f72d272..ff44138 100755
+--- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi-audio.h
++++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi-audio.h
+@@ -18,6 +18,8 @@ struct dw_hdmi_i2s_audio_data {
+ 	void (*write)(struct dw_hdmi *hdmi, u8 val, int offset);
+ 	u8 (*read)(struct dw_hdmi *hdmi, int offset);
+ 	u8 *(*get_eld)(struct dw_hdmi *hdmi);
++
++	u8 conf2_pcm;	/* AUD_CONF2 as found at probe: what PCM plays with */
+ };
+ 
+ #endif
+diff --git a/drivers/gpu/drm/bridge/synopsys/dw-hdmi-i2s-audio.c b/drivers/gpu/drm/bridge/synopsys/dw-hdmi-i2s-audio.c
+index 26c187d..6e2eee5 100755
+--- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi-i2s-audio.c
++++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi-i2s-audio.c
+@@ -12,6 +12,7 @@
+ #include <drm/bridge/dw_hdmi.h>
+ #include <drm/drm_crtc.h>
+ 
++#include <sound/asoundef.h>
+ #include <sound/hdmi-codec.h>
+ 
+ #include "dw-hdmi.h"
+@@ -42,6 +43,7 @@ static int dw_hdmi_i2s_hw_params(struct device *dev, void *data,
+ 	struct dw_hdmi *hdmi = audio->hdmi;
+ 	u8 conf0 = 0;
+ 	u8 conf1 = 0;
++	u8 conf2 = audio->conf2_pcm;
+ 	u8 inputclkfs = 0;
+ 
+ 	/* it cares I2S only */
+@@ -80,6 +82,25 @@ static int dw_hdmi_i2s_hw_params(struct device *dev, void *data,
+ 		break;
+ 	}
+ 
++	/*
++	 * Compressed audio (IEC 61937), which "IEC958 Playback Default" announces
++	 * with the non-audio bit. In 32-bit slots each sample is what goes on the
++	 * wire: the 21 top bits are the block start flag, P, C, U, V and the 16
++	 * data bits, so the channel status says "not PCM" as well. In 16-bit slots
++	 * there is no room for that and the controller adds its own P, C, U, V.
++	 */
++	if (hparms->iec.status[0] & IEC958_AES0_NONAUDIO) {
++		conf2 &= ~(HDMI_AUD_CONF2_HBR | HDMI_AUD_CONF2_NLPCM |
++			   HDMI_AUD_CONF2_INSERT_PCUV);
++		if (hparms->sample_width == 32) {
++			conf1 = HDMI_AUD_CONF1_WIDTH_21;
++			conf2 |= hparms->channels == 8 ? HDMI_AUD_CONF2_HBR :
++							 HDMI_AUD_CONF2_NLPCM;
++		} else {
++			conf2 |= HDMI_AUD_CONF2_INSERT_PCUV;
++		}
++	}
++
+ 	switch (fmt->fmt) {
+ 	case HDMI_I2S:
+ 		conf1 |= HDMI_AUD_CONF1_MODE_I2S;
+@@ -109,6 +130,11 @@ static int dw_hdmi_i2s_hw_params(struct device *dev, void *data,
+ 	hdmi_write(audio, inputclkfs, HDMI_AUD_INPUTCLKFS);
+ 	hdmi_write(audio, conf0, HDMI_AUD_CONF0);
+ 	hdmi_write(audio, conf1, HDMI_AUD_CONF1);
++	hdmi_write(audio, conf2, HDMI_AUD_CONF2);
++
++	dev_dbg(dev, "%u Hz, %d channels, %d bits, conf1 %#x, conf2 %#x\n",
++		hparms->sample_rate, hparms->channels, hparms->sample_width,
++		conf1, conf2);
+ 
+ 	return 0;
+ }
+@@ -193,6 +219,8 @@ static int snd_dw_hdmi_probe(struct platform_device *pdev)
+ 	struct hdmi_codec_pdata pdata;
+ 	struct platform_device *platform;
+ 
++	audio->conf2_pcm = hdmi_read(audio, HDMI_AUD_CONF2);
++
+ 	memset(&pdata, 0, sizeof(pdata));
+ 	pdata.ops		= &dw_hdmi_i2s_ops;
+ 	pdata.i2s		= 1;
+diff --git a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.h b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.h
+index af43a04..ff02d24 100755
+--- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.h
++++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.h
+@@ -929,8 +929,14 @@ enum {
+ 	HDMI_AUD_CONF1_MODE_BURST_1 = 0x60,
+ 	HDMI_AUD_CONF1_MODE_BURST_2 = 0x80,
+ 	HDMI_AUD_CONF1_WIDTH_16 = 0x10,
++	HDMI_AUD_CONF1_WIDTH_21 = 0x15,
+ 	HDMI_AUD_CONF1_WIDTH_24 = 0x18,
+ 
++/* AUD_CONF2 field values */
++	HDMI_AUD_CONF2_HBR = 0x01,
++	HDMI_AUD_CONF2_NLPCM = 0x02,
++	HDMI_AUD_CONF2_INSERT_PCUV = 0x04,
++
+ /* AUD_CTS3 field values */
+ 	HDMI_AUD_CTS3_N_SHIFT_OFFSET = 5,
+ 	HDMI_AUD_CTS3_N_SHIFT_MASK = 0xe0,
+diff --git a/sound/soc/codecs/hdmi-codec.c b/sound/soc/codecs/hdmi-codec.c
+index d9df29a..9e23078 100755
+--- a/sound/soc/codecs/hdmi-codec.c
++++ b/sound/soc/codecs/hdmi-codec.c
+@@ -469,9 +469,16 @@ static int hdmi_codec_startup(struct snd_pcm_substream *substream,
+ 		if (ret)
+ 			goto err;
+ 
+-		ret = snd_pcm_hw_constraint_eld(substream->runtime, hcp->eld);
+-		if (ret)
+-			goto err;
++		/*
++		 * The constraint is the sink's PCM limits. A compressed stream has
++		 * its own: E-AC-3 takes a 192 kHz carrier, on sinks whose PCM stops
++		 * at 48 kHz too.
++		 */
++		if (!(hcp->iec_status[0] & IEC958_AES0_NONAUDIO)) {
++			ret = snd_pcm_hw_constraint_eld(substream->runtime, hcp->eld);
++			if (ret)
++				goto err;
++		}
+ 
+ 		/* Select chmap supported */
+ 		hdmi_codec_eld_chmap(hcp);
