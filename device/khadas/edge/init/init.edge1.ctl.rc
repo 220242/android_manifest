@@ -17,5 +17,10 @@ on property:sys.edge1.ctl=*
     setprop vendor.edge1.ctl ${sys.edge1.ctl}
     start edge1_ctl
 
+#   sys.edge1.ctl_result   how an install-... request went, "ok" or not; the script may
+#                          set only the vendor's
+on property:vendor.edge1.ctl_result=*
+    setprop sys.edge1.ctl_result ${vendor.edge1.ctl_result}
+
 on property:sys.boot_completed=1
     start edge1_ctl_boot

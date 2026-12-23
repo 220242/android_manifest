@@ -16,7 +16,8 @@ import android.util.Log;
  *
  * And the launcher picked in Edge1 Tools (Launchers): put back as HOME if
  * something else is; and the remote pairing screen if nothing to steer with has
- * connected (RemotePairing).
+ * connected (RemotePairing). On the first boot, the settings a TV box starts with
+ * (Defaults) and the setup (SetupActivity) instead.
  *
  * Nothing is installed at boot: the bundled apps go in one by one, when the owner
  * presses their button in MainActivity.
@@ -33,10 +34,17 @@ public class BootReceiver extends BroadcastReceiver {
         PendingResult launcher = goAsync();
         Launchers.restore(context, launcher::finish);
 
-        // No remote connected a little later: the pairing screen (RemotePairing).
-        RemotePairing.schedule(context);
+        Defaults.applyOnce(context);
 
         SharedPreferences p = Prefs.get(context);
+        if (p.getBoolean(Prefs.SETUP_DONE, false) || InstallActivity.pending()) {
+            // No remote connected a little later: the pairing screen (RemotePairing).
+            RemotePairing.schedule(context);
+        } else {
+            // The first boot, or one after a setup that was left: it pairs a remote too.
+            context.startActivity(new Intent(context, SetupActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        }
         if (!p.getBoolean(Prefs.HUD_AUTOSTART, false)) return;
         int tries = p.getInt(Prefs.HUD_BOOT_TRIES, 0);
         if (tries >= MAX_TRIES) {

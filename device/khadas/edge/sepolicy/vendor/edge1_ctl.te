@@ -11,6 +11,10 @@ init_daemon_domain(edge1_ctl)
 allow edge1_ctl vendor_shell_exec:file rx_file_perms;
 allow edge1_ctl vendor_toolbox_exec:file rx_file_perms;
 
+# The requests, and how one went.
+get_prop(edge1_ctl, vendor_edge1_ctl_prop)
+set_prop(edge1_ctl, vendor_edge1_ctl_prop)
+
 # Its lines in the kernel log.
 allow edge1_ctl kmsg_device:chr_file w_file_perms;
 

@@ -55,6 +55,7 @@ DEV=/dev/block/by-name/bootfs
 MNT=/mnt/vendor/edge1-bootfs
 LOGS=$MNT/edge1-logs
 OPTS=$MNT/edge1-options.txt
+SUPER=/dev/block/by-name/super
 OUT=
 MAX_BOOTS=10
 # Below this much free space the streams stop: U-Boot must still be able to rewrite
@@ -530,11 +531,24 @@ boot_ok() {
     log "boot completed, SELinux $(getenforce)"
 }
 
+# Where Android itself runs from, for Edge1 Tools: the disk that holds super.
+medium() {
+    local d
+    d=$(readlink -f "$SUPER")
+    case "$(readlink -f "/sys/class/block/${d##*/}")" in
+        */fe320000.mmc/*) echo card ;;
+        */fe330000.mmc/*) echo emmc ;;
+        */nvme/*) echo nvme ;;
+    esac
+}
+
 n=
 if [ -n "$mounted" ]; then
     apply_options
     # For Edge1 Tools' logs switch: what the card says, and that there is a card.
     setprop sys.edge1.logs "$LOGS_ON"
+    setprop sys.edge1.safe "$(getprop ro.boot.edge1.safe)"
+    setprop sys.edge1.medium "$(medium)"
     # logs=0: the clock limits are all there is to do. No logs, no snapshots, no
     # thermal lines, no reboot on a boot that does not complete - the build is
     # trusted. The partition stays mounted, read-only, for Edge1 Tools' changes to

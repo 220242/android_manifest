@@ -11,3 +11,7 @@ vendor_internal_prop(vendor_edge1_hwdec_prop)
 # Dolby/DTS bitstream goes out. Set by the bootwatch from edge1-options.txt
 # (hdmi_surround), read by the audio HAL (patches/hardware/interfaces/0002).
 vendor_internal_prop(vendor_edge1_audio_prop)
+
+# vendor.edge1.ctl, ctl_result: Edge1 Tools' requests to edge1-ctl and their result,
+# which init copies from and to the app's sys.edge1.* (init/init.edge1.ctl.rc).
+vendor_internal_prop(vendor_edge1_ctl_prop)

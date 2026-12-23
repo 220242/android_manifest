@@ -143,6 +143,24 @@ grep -q '^cpu_big_max_mhz=1416' "$W/mnt/edge1-options.txt" || fail "the mode is 
 [[ "$(grep -c 'logs-off:' "$W/kmsg")" == 1 ]] || fail "the second request ran more than once"
 echo "edge1-ctl: a request made during another one is carried out, once"
 
+# --- edge1-ctl: the card installs itself at the next boot ----------------------
+cat > "$W/bin/setprop" <<STUB
+#!/bin/sh
+printf '%s\n' "\$2" > "$W/prop-\$1"
+STUB
+chmod +x "$W/bin/setprop"
+printf 'logs=1\r\ninstall=nvme\r\n#install=emmc-update\r\nlast=1' > "$W/mnt/edge1-options.txt"
+echo 9:install-emmc-update > "$W/prop-vendor.edge1.ctl"
+PATH="$W/bin:$PATH" "$SHELL_UT" "$W/ctl.sh" request 9:install-emmc-update || fail "install request failed"
+[[ "$(cat "$W/prop-vendor.edge1.ctl_result")" == ok ]] || fail "install request: no ok"
+[[ "$(tr -d '\r' < "$W/mnt/edge1-options.txt")" == $'logs=1\n#install=nvme\n#install=emmc-update\nlast=1\ninstall=emmc-update' ]] \
+    || fail "install request: $(cat "$W/mnt/edge1-options.txt")"
+mv "$W/mnt/edge1-options.txt" "$W/options.away"
+PATH="$W/bin:$PATH" "$SHELL_UT" "$W/ctl.sh" request 10:install-emmc
+[[ "$(cat "$W/prop-vendor.edge1.ctl_result")" == no-card ]] || fail "install request without a card said ok"
+mv "$W/options.away" "$W/mnt/edge1-options.txt"
+echo "edge1-ctl: install= is written once, and refused without a card"
+
 # --- bootwatch: which EDGE1BOOT ------------------------------------------------
 mkdir -p "$W/block" "$W/fat"
 card="$W/plat/fe320000.mmc/mmc_host/mmc1/mmc1:0001/block/mmcblk1/mmcblk1p1"

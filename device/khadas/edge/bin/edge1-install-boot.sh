@@ -64,6 +64,14 @@ notify() {
         > /dev/null 2>&1
 }
 
+# Edge1 Tools' screen (InstallActivity), which shows this property and has the button
+# that calls it off. Best effort too: without it the installer works as before.
+state() { setprop sys.edge1.install "$1:$REQ"; }
+cancelled() { [ "$(getprop sys.edge1.install_cancel)" = 1 ]; }
+setprop sys.edge1.install_cancel 0
+state "wait:$WAIT_S"
+am start -n org.edge1.tools/.InstallActivity > /dev/null 2>&1
+
 # The card's FAT: edge1-bootwatch mounts it on a userdebug build, and is stopped
 # first - it streams logcat into it, and the partition is about to be copied byte
 # for byte. A FAT copied in the middle of a write is a FAT with a broken file.
@@ -83,10 +91,11 @@ log "install to $T requested (androidboot.edge1.install=$REQ)"
 
 # 1. The warning.
 i=$WAIT_S
-while [ "$i" -gt 0 ]; do
-    notify "Через $i с $WARN. Отменить: выключите питание, на ПК закомментируйте строку install= в edge1-options.txt на карте."
-    sleep 10
-    i=$((i - 10))
+while [ "$i" -gt 0 ] && ! cancelled; do
+    [ $((i % 10)) != 0 ] || notify "Через $i с $WARN. Отменить: кнопка на экране, или выключите питание и на ПК закомментируйте строку install= в edge1-options.txt на карте."
+    state "wait:$i"
+    sleep 1
+    i=$((i - 1))
 done
 
 # 2. Not again on the next boot, whatever happens below.
@@ -94,6 +103,13 @@ if [ -f "$OPTS" ]; then
     sed -i 's/^install=/#install=/' "$OPTS" && log "install= commented out in edge1-options.txt"
 fi
 sync
+if cancelled; then
+    log "called off on the screen; nothing written"
+    setprop sys.edge1.install cancelled
+    setprop ctl.start edge1_bootwatch
+    exit 0
+fi
+state "copy:"
 mount -o remount,ro "$MNT" 2> /dev/null || log "could not remount $MNT read-only; copying anyway"
 
 # 3. The copy. Its output goes to /data first: the card's FAT is read-only now,
@@ -109,6 +125,7 @@ cat "$OUT" >> "$LOG" 2> /dev/null
 log "edge1-install-internal.sh $T exited $rc"
 
 if [ "$rc" != 0 ]; then
+    setprop sys.edge1.install "failed:$rc"
     why="$(grep '^error:' "$OUT" | tail -1)"
     notify "Не удалось ($WHAT $NAME): ${why:-код $rc}. Система работает с карты; подробности в edge1-install.log на карте."
     sync
@@ -116,6 +133,7 @@ if [ "$rc" != 0 ]; then
 fi
 
 # 4.
+state "done:"
 if [ "$T" = nvme ]; then
     # The line keeps the file's CRLF if Notepad gave it one.
     cr=""
