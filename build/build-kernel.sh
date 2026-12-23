@@ -100,6 +100,9 @@ readonly LOGO_DST="$KERNEL/drivers/video/logo/logo_linux_clut224.ppm"
 if [[ -f "$LOGO" && -f "$LOGO_DST" ]] && ! gzip -dc "$LOGO" | cmp -s - "$LOGO_DST"; then
     gzip -dc "$LOGO" > "$LOGO_DST"
     echo "==> kernel logo: replaced"
+elif [[ ! -f "$LOGO" ]] && ! git diff --quiet -- "$LOGO_DST"; then
+    git checkout -q -- "$LOGO_DST"
+    echo "==> kernel logo: the kernel's own again"
 fi
 
 readonly CROSS=aarch64-linux-gnu-
