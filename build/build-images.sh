@@ -78,7 +78,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib-tree.sh"
 # argument through PowerShell 5.1 into wsl.exe does not survive the trip, so the
 # only command that needs no quoting is one that has no empty argument in it.
 case "${1:-}" in
-    sdcard|emmc|nvme) TREE_ARG= ;;
+    sdcard|emmc|nvme|install-emmc|install-nvme) TREE_ARG= ;;
     *)                TREE_ARG="${1:-}"; shift || true ;;
 esac
 readonly TREE="${TREE_ARG:-$(edge1_default_tree)}"

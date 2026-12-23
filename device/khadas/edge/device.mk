@@ -659,8 +659,8 @@ PRODUCT_PRODUCT_PROPERTIES += sys.use_memfd=true
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/init/init.edge1.memfd.rc:$(TARGET_COPY_OUT_PRODUCT)/etc/init/init.edge1.memfd.rc
 
-# Standby: the power key turns the display off and the CPUs stay up, so the IR
-# remote can wake the box again. init/init.edge1.standby.rc has the why, and the
+# Standby: the power key turns the display off and the CPUs stay up, so a
+# Bluetooth or USB remote can wake the box again. init/init.edge1.standby.rc has the why, and the
 # property that allows real suspend. On /product for the same reason as memfd.
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/init/init.edge1.standby.rc:$(TARGET_COPY_OUT_PRODUCT)/etc/init/init.edge1.standby.rc

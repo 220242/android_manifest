@@ -182,7 +182,8 @@ done < "$LAYOUT"
     echo 'command -v sgdisk >/dev/null || { echo "sgdisk not found" >&2; exit 1; }'
     echo 'echo "This erases everything on $DEV. Ctrl-C now if that is not what you want."'
     echo 'sleep 5'
-    echo 'sgdisk --zap-all "$DEV"'
+    # Twice if need be: on a damaged GPT sgdisk clears it and still exits non-zero.
+    echo 'sgdisk --zap-all "$DEV" || sgdisk --zap-all "$DEV"'
     n=1
     start=16
     while IFS=$'\t' read -r name size image; do
@@ -227,10 +228,19 @@ done < "$LAYOUT"
             echo "[ -b \"\${DEV}p$n\" ] || { echo \"\${DEV}p$n does not exist\" >&2; exit 1; }"
             echo "sparse_check $image"
             echo "dd if=$image of=\"\${DEV}p$n\" bs=4M conv=fsync"
+        else
+            # Blank, or Android will not format it: fs_mgr does that only for a
+            # partition whose start is all zeros, and what was on this eMMC before
+            # is still there under the new table. The start is enough.
+            wipe=64
+            if [[ "$size" != "rest" ]] && (( size < wipe )); then wipe=$size; fi
+            echo "echo '  clearing $name (\${DEV}p$n)'"
+            echo "[ -b \"\${DEV}p$n\" ] || { echo \"\${DEV}p$n does not exist\" >&2; exit 1; }"
+            echo "dd if=/dev/zero of=\"\${DEV}p$n\" bs=1M count=$wipe conv=fsync"
         fi
         n=$(( n + 1 ))
     done < "$LAYOUT"
-    echo 'echo "done. userdata and metadata are left empty; Android formats them on first boot."'
+    echo 'echo "done. userdata and metadata are blank; Android formats them on first boot."'
 } > "$PACK/flash-emmc.sh"
 chmod +x "$PACK/flash-emmc.sh"
 

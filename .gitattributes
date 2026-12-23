@@ -1,0 +1,10 @@
+# LF everywhere, also in a checkout on Windows with core.autocrlf on: these scripts,
+# rc files and makefiles are read by Linux and Android, where a "#!/system/bin/sh\r"
+# does not run. The build uses its own clone inside WSL, so this is for a file copied
+# or a script started from the Windows checkout (D:\android_khadas\android_manifest).
+* text=auto eol=lf
+
+# Byte for byte: patches carry their targets' line ends, firmware is what the vendor
+# shipped (brcmfmac4359-sdio.txt has CRLF).
+*.patch -text
+device/khadas/edge/wifi/firmware/** -text
