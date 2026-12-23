@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Edge1 Home</string>
+    <string name="dream_name">Часы</string>
+    <string name="apps">Приложения</string>
+    <string name="settings">Настройки</string>
+    <string name="network_wifi">Wi-Fi</string>
+    <string name="network_ethernet">Кабель</string>
+    <string name="network_none">Нет сети</string>
+    <string name="menu_open">Открыть</string>
+    <string name="menu_first">В начало</string>
+    <string name="menu_left">Сдвинуть влево</string>
+    <string name="menu_right">Сдвинуть вправо</string>
+    <string name="menu_hide">Скрыть</string>
+    <string name="menu_show_hidden">Показать скрытые (%1$d)</string>
+    <string name="menu_info">О приложении</string>
+    <string name="menu_uninstall">Удалить</string>
+    <string name="hint">Удерживайте OK на приложении, чтобы переместить, скрыть или удалить его</string>
+    <string name="cannot_open">Не удалось открыть: %1$s</string>
+</resources>

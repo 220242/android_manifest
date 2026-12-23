@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Edge1 Home</string>
+    <string name="dream_name">Clock</string>
+    <string name="apps">Apps</string>
+    <string name="settings">Settings</string>
+    <string name="network_wifi">Wi-Fi</string>
+    <string name="network_ethernet">Ethernet</string>
+    <string name="network_none">No network</string>
+    <string name="menu_open">Open</string>
+    <string name="menu_first">Move to the front</string>
+    <string name="menu_left">Move left</string>
+    <string name="menu_right">Move right</string>
+    <string name="menu_hide">Hide</string>
+    <string name="menu_show_hidden">Show hidden apps (%1$d)</string>
+    <string name="menu_info">App info</string>
+    <string name="menu_uninstall">Uninstall</string>
+    <string name="hint">Hold OK on an app to move, hide or uninstall it</string>
+    <string name="cannot_open">%1$s could not be opened</string>
+    <!-- Skeletons for the locale's best date format, not words. -->
+    <string name="date_skeleton" translatable="false">EEEEdMMMM</string>
+</resources>
