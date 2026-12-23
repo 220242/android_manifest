@@ -42,8 +42,9 @@ their TV box, what is done, and the order the rest goes in.
   through FFmpeg's V4L2 request hwaccels in a Codec2 service (docs/HW_DECODE.md);
   decoded frames cached for the CPU (card 25), the next frame decoded while the last
   is copied, and the video shown on a display plane in NV12 (card 28: HDMI on the
-  big VOP, minigbm NV12 scanout), copied by two cores above 1080p. `video_hw`,
-  `video_nv12`, `video_threads`, `video_copy_threads` and `vop` in
+  big VOP, minigbm NV12 scanout), copied by two cores above 1080p; from card 33
+  (not run yet) not copied at all on the way to the screen. `video_hw`,
+  `video_nv12`, `video_threads`, `video_copy_threads`, `video_zerocopy` and `vop` in
   edge1-options.txt switch each part back.
 * **Menus at 1080p on a 4K TV:** SurfaceFlinger draws the interface within
   1920x1080 and the VOP scales it to the TV's mode, video keeping its own plane at

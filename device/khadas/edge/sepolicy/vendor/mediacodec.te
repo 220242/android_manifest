@@ -9,3 +9,12 @@ r_dir_file(mediacodec, sysfs)
 
 # persist.vendor.edge1.hwdec: 0 turns hardware decoding off (property_contexts).
 get_prop(mediacodec, vendor_edge1_hwdec_prop)
+
+# Zero copy (ffmpeg_codec2 0006): a decoded frame goes to the screen in the decoder's
+# own dmabuf, in a minigbm handle this service builds, with a memfd of its own (plain
+# tmpfs: mediacodec has no tmpfs type) for the mapper's metadata region. The fds
+# reach the app and SurfaceFlinger, which may use mediacodec's fds as Codec2 clients,
+# and from SurfaceFlinger the composer, which may not. SurfaceFlinger and the
+# composer read the buffer's metadata through the mapper (apps: enforcing.te).
+allow hal_graphics_composer mediacodec:fd use;
+allow { surfaceflinger hal_graphics_composer } tmpfs:file { getattr map read write };
