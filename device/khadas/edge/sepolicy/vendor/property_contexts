@@ -3,3 +3,5 @@ persist.vendor.edge1.hwdec              u:object_r:vendor_edge1_hwdec_prop:s0 ex
 persist.vendor.edge1.hwdec_nv12         u:object_r:vendor_edge1_hwdec_prop:s0 exact bool
 persist.vendor.edge1.hwdec_threads      u:object_r:vendor_edge1_hwdec_prop:s0 exact int
 persist.vendor.edge1.hwdec_copy_threads u:object_r:vendor_edge1_hwdec_prop:s0 exact int
+persist.vendor.edge1.hwdec_zerocopy     u:object_r:vendor_edge1_hwdec_prop:s0 exact bool
+persist.vendor.edge1.hwdec_zerocopy_hold u:object_r:vendor_edge1_hwdec_prop:s0 exact int

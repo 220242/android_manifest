@@ -72,6 +72,12 @@ expect(bool(perf_patch) and
        '"perf: %dx%d %s, %.1f fps: decode %.1f, fetch %.1f, map %.1f, copy %.1f ms/frame'
        in src("patches", "external", "ffmpeg_codec2", perf_patch[0]),
        "ffmpeg_codec2's perf: line changed")
+zc_patch = [p for p in os.listdir(os.path.join(DEV, "patches", "external", "ffmpeg_codec2"))
+            if "without-co" in p]
+zc_src = src("patches", "external", "ffmpeg_codec2", zc_patch[0]) if zc_patch else ""
+expect('ALOGI("zero copy: decoder buffers go to the display' in zc_src and
+       'ALOGW("zero copy: %s; copying frames from now on"' in zc_src,
+       "ffmpeg_codec2's zero copy lines changed")
 cec = "".join(src("hdmi", f) for f in ("CecAdapter.cpp", "service.cpp"))
 expect('#define LOG_TAG "edge1-hdmi"' in cec, "the CEC HAL's log tag changed")
 for line in ('ALOGI("%s: %s (%s), %u logical addresses, physical address %x.%x.%x.%x"',
@@ -189,6 +195,10 @@ def card(base, good):
                    "perf: 3840x2160 vp9, 30.0 fps: decode 4.5, fetch 12.0, map 0.3, copy 9.1 ms/frame (max 13.0 ms)")
               + lc("I", "C2FFMPEGVideoDecodeComponent",
                    "perf: 3840x2160 vp9, 59.0 fps: decode 5.0, fetch 2.0, map 0.3, copy 8.0 ms/frame (max 12.0 ms)"))
+    logcat += (lc("I", "C2FFMPEGVideoDecodeComponent", "zero copy: decoder buffers go to the display "
+                  "(3840x2160, pitch 3840, chroma at 8294400, held 4 frames)") if good else
+               lc("W", "C2FFMPEGVideoDecodeComponent",
+                  "zero copy: gralloc refused the handle; copying frames from now on"))
     logcat += (lc("I", "edge1-hdmi", "/dev/cec0: dw_hdmi (dw_hdmi), 4 logical addresses, physical address 1.0.0.0")
                + lc("I", "edge1-hdmi", "logical address 4") if good else
                lc("E", "edge1-hdmi", "/dev/cec0: No such file or directory")
@@ -246,7 +256,7 @@ try:
     expect(rc == 0, f"a good card exits {rc}:\n{out}")
     for name in ("boots", "ui (menus)", "hardware RNG", "HDMI audio", "HDMI-CEC", "Wi-Fi",
                  "Bluetooth remotes", "video playing-1.txt", "overlay alpha", "thermal", "crashes",
-                 "signatures", "install"):
+                 "signatures", "install", "zero copy"):
         expect(st.get(name) == "OK", f"good card: {name} is {st.get(name)}, want OK\n{out}")
     expect(st.get("memory") == "OK" and "pll_dpll 800 MHz; memcpy 1830 MB/s" in out,
            f"good card: memory line\n{out}")
@@ -259,7 +269,7 @@ try:
     for name in ("boots", "ui (menus)", "hardware RNG", "HDMI audio", "HDMI-CEC", "Wi-Fi",
                  "video playing-1.txt", "overlay alpha", "crashes", "install"):
         expect(st.get(name) == "FAIL", f"bad card: {name} is {st.get(name)}, want FAIL\n{out}")
-    for name in ("thermal", "signatures", "Bluetooth remotes"):
+    for name in ("thermal", "signatures", "Bluetooth remotes", "zero copy"):
         expect(st.get(name) == "WARN", f"bad card: {name} is {st.get(name)}, want WARN\n{out}")
 
     # hdmi_audio=0 is a choice, not a failure.

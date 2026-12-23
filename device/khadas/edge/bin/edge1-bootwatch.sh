@@ -347,8 +347,8 @@ alive() {
 #   cpu_little_max_mhz top clock of the A53s (408..1416)
 #   gpu_max_mhz        top clock of the Mali (200..800)
 #   logs, zram, sd_readahead_kb, sd_write_delay_s   logs and memory (below)
-#   video_hw, video_nv12, video_threads, video_copy_threads   the FFmpeg Codec2
-#                      decoder's properties
+#   video_hw, video_nv12, video_threads, video_copy_threads, video_zerocopy
+#                      the FFmpeg Codec2 decoder's properties
 #   hdmi_audio         0: sound stays on the audio HAL's "Speaker" (Edge1 Tools
 #                      does not connect "HDMI Out"; audio_policy_configuration.xml)
 #   pd, vop, ui, cec   boot.scr's (USB PD, the VOP on HDMI, the menus' size,
@@ -359,7 +359,7 @@ alive() {
 # switched on (build/build-bootfs.sh has the file and the reasons).
 apply_options() {
     local f="$OPTS" key val applied="" bom big="" little="" gpu="" readahead="" wdelay="" q
-    local vhw="" vnv12="" vthreads="" vcopy="" hdmia=""
+    local vhw="" vnv12="" vthreads="" vcopy="" vzero="" hdmia=""
     [ -f "$f" ] || return
     # The file is edited in Notepad: it may come back with a UTF-8 BOM ahead of the
     # first line, CRLF endings, tabs, or a "# note" after a value.
@@ -386,6 +386,7 @@ apply_options() {
             video_nv12) vnv12=$val ;;
             video_threads) vthreads=$val ;;
             video_copy_threads) vcopy=$val ;;
+            video_zerocopy) vzero=$val ;;
             hdmi_audio) hdmia=$val ;;
             *) log "options: unknown key $key" ;;
         esac
@@ -425,16 +426,19 @@ apply_options() {
     case "$vnv12" in ''|0|1) ;; *) log "options: video_nv12=$vnv12 is not 0 or 1, ignored"; vnv12= ;; esac
     case "$vthreads" in ''|1|2|3|4) ;; *) log "options: video_threads=$vthreads is outside 1..4, ignored"; vthreads= ;; esac
     case "$vcopy" in ''|1|2|3|4) ;; *) log "options: video_copy_threads=$vcopy is outside 1..4, ignored"; vcopy= ;; esac
+    case "$vzero" in ''|0|1) ;; *) log "options: video_zerocopy=$vzero is not 0 or 1, ignored"; vzero= ;; esac
     case "$hdmia" in ''|0|1) ;; *) log "options: hdmi_audio=$hdmia is not 0 or 1, ignored"; hdmia= ;; esac
     setprop_changed persist.vendor.edge1.hwdec "${vhw:-1}"
     setprop_changed persist.vendor.edge1.hwdec_nv12 "${vnv12:-1}"
     setprop_changed persist.vendor.edge1.hwdec_threads "${vthreads:-2}"
     setprop_changed persist.vendor.edge1.hwdec_copy_threads "${vcopy:-2}"
+    setprop_changed persist.vendor.edge1.hwdec_zerocopy "${vzero:-1}"
     setprop_changed persist.sys.edge1.hdmi_audio "${hdmia:-1}"
     [ -n "$vhw" ] && applied="$applied video_hw=$vhw"
     [ -n "$vnv12" ] && applied="$applied video_nv12=$vnv12"
     [ -n "$vthreads" ] && applied="$applied video_threads=$vthreads"
     [ -n "$vcopy" ] && applied="$applied video_copy_threads=$vcopy"
+    [ -n "$vzero" ] && applied="$applied video_zerocopy=$vzero"
     [ -n "$hdmia" ] && applied="$applied hdmi_audio=$hdmia"
     if [ -z "$ZRAM_PCT" ]; then :
     elif [ "$ZRAM_PCT" -le 75 ]; then
