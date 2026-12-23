@@ -72,7 +72,8 @@ setenv edge1_laddr 0x09f00000
 # "logs" imports that one variable and nothing else. The file goes to the log
 # buffer's address, nowhere near the ramoops region saved next.
 #
-# "pd", "vop", "ui" and "cec" the same way: the USB PD voltage the board asks its
+# "reset", "selinux" and "bootlog" are explained where they are used, below. "pd",
+# "vop", "ui" and "cec" the same way: the USB PD voltage the board asks its
 # supply for, which display controller drives HDMI, the size Android draws its
 # menus at, and whether Android talks HDMI-CEC to the TV (all below).
 setenv logs
@@ -83,9 +84,15 @@ setenv cec
 setenv pcie
 setenv system
 setenv install
+setenv reset
+setenv selinux
+setenv bootlog
 setenv edge1_nolog
 if load ${devtype} ${devnum}:${distro_bootpart} ${edge1_laddr} edge1-options.txt; then
-	env import -t -r ${edge1_laddr} ${filesize} logs pd vop ui cec pcie system install
+	setenv edge1_osize ${filesize}
+	# In two: a command takes 16 words at most (CONFIG_SYS_MAXARGS).
+	env import -t -r ${edge1_laddr} ${edge1_osize} logs pd vop ui cec pcie system install
+	env import -t -r ${edge1_laddr} ${edge1_osize} reset selinux bootlog
 fi
 if test "${logs}" = "0"; then setenv edge1_nolog 1; fi
 
@@ -105,6 +112,8 @@ if test "${devtype}" = "mmc"; then
 	if test "${devnum}" = "1"; then
 		if test "${install}" = "emmc"; then setenv edge1_install emmc; fi
 		if test "${install}" = "nvme"; then setenv edge1_install nvme; fi
+		if test "${install}" = "emmc-update"; then setenv edge1_install emmc-update; fi
+		if test "${install}" = "nvme-update"; then setenv edge1_install nvme-update; fi
 	fi
 	if test "${system}" = "nvme"; then
 		if test "${edge1_install}" = "none"; then
@@ -143,9 +152,12 @@ fi
 # nothing but the record. boot_targets and fdtfile are the eMMC U-Boot's own, to
 # show whose environment ran this. (Not "ver": 2022.07 sets it only with
 # CONFIG_VERSION_VARIABLE, which that config does not have.) Sizes are hex, as
-# "load" leaves them in filesize.
+# "load" leaves them in filesize. What was decided goes into one variable, edge1_set:
+# a command takes 16 words (CONFIG_SYS_MAXARGS) and no more. Listing each one took
+# "env export" past that some time before card 30; it failed, and edge1-boot.log
+# got whatever lay in memory at the buffer.
 setenv edge1_stage started
-setenv edge1_log 'if test -z "${edge1_nolog}"; then env export -t ${edge1_laddr} edge1_where edge1_dev edge1_prev edge1_stage edge1_ksize edge1_rsize edge1_dsize edge1_pd edge1_vop edge1_ui edge1_cec edge1_pcie edge1_system edge1_install bootargs boot_targets fdtfile; fatwrite ${devtype} ${devnum}:${distro_bootpart} ${edge1_laddr} edge1-boot.log ${filesize}; fi'
+setenv edge1_log 'if test -z "${edge1_nolog}"; then setenv edge1_sizes "kernel ${edge1_ksize} ramdisk ${edge1_rsize} dtb ${edge1_dsize}"; setenv edge1_set "pd=${edge1_pd} vop=${edge1_vop} ui=${edge1_ui} cec=${edge1_cec} pcie=${edge1_pcie} system=${edge1_system} install=${edge1_install} reset=${edge1_reset} selinux=${edge1_selinux} screen=${edge1_screen} try=${edge1_try} safe=${edge1_safe}"; env export -t ${edge1_laddr} edge1_where edge1_dev edge1_prev edge1_stage edge1_sizes edge1_set bootargs boot_targets fdtfile; fatwrite ${devtype} ${devnum}:${distro_bootpart} ${edge1_laddr} edge1-boot.log ${filesize}; fi'
 
 if load ${devtype} ${devnum}:${distro_bootpart} ${edge1_kaddr} Image; then
 	setenv edge1_ksize ${filesize}
@@ -219,14 +231,69 @@ if load ${devtype} ${devnum}:${distro_bootpart} ${edge1_kaddr} Image; then
 		if test "${pcie}" = "1"; then setenv edge1_pcie on; fi
 		if test "${edge1_system}" = "nvme"; then setenv edge1_pcie on; fi
 		if test "${edge1_install}" = "nvme"; then setenv edge1_pcie on; fi
+		if test "${edge1_install}" = "nvme-update"; then setenv edge1_pcie on; fi
 		if test "${edge1_pcie}" = "on"; then
 			fdt addr ${edge1_faddr}
 			fdt set /pcie@f8000000 status okay
 			fdt set /syscon@ff770000/pcie-phy status okay
 		fi
+		# reset=1: a factory reset from the PC, for a box that no longer reaches
+		# Settings. Android's bin/edge1-reset.sh comments the line out, then
+		# blanks userdata before it is mounted.
+		setenv edge1_reset 0
+		if test "${reset}" = "1"; then setenv edge1_reset 1; fi
+		# SELinux enforcing and a clean screen, as on any TV box - with a way back
+		# that needs nobody. A userdebug build (@GUARD@) keeps count in
+		# edge1-try.txt of the boots in a row that never completed: this script
+		# adds one before each, edge1-bootwatch sets it back to 0 when Android is
+		# up. After two of them the next boot is a safe one: SELinux permissive and
+		# the kernel log on the screen. It stays that way until the file is deleted
+		# (a new card has none) - a build that cannot boot enforcing would only
+		# fail twice again. With logs=0 the build is trusted: no count, nothing
+		# written. A user build is always enforcing (init ignores the argument).
+		#
+		# selinux=permissive or selinux=enforcing and bootlog=1 or bootlog=0 in
+		# edge1-options.txt decide instead.
+		setenv edge1_try 0
+		setenv edge1_safe 0
+		if test "@GUARD@" = "1"; then
+			if load ${devtype} ${devnum}:${distro_bootpart} ${edge1_laddr} edge1-try.txt; then
+				env import -t -r ${edge1_laddr} ${filesize} edge1_try
+			fi
+			if test "${edge1_try}" = "2"; then
+				setenv edge1_safe 1
+			elif test "${edge1_try}" = "1"; then
+				setenv edge1_try 2
+			else
+				setenv edge1_try 1
+			fi
+			if test -n "${edge1_nolog}"; then setenv edge1_safe 0; fi
+			if test -z "${edge1_nolog}"; then
+				env export -t ${edge1_laddr} edge1_try
+				fatwrite ${devtype} ${devnum}:${distro_bootpart} ${edge1_laddr} edge1-try.txt ${filesize}
+			fi
+		fi
+		setenv edge1_selinux enforcing
+		setenv edge1_screen quiet
+		if test "${edge1_safe}" = "1"; then
+			setenv edge1_selinux permissive
+			setenv edge1_screen log
+		fi
+		if test "${selinux}" = "permissive"; then setenv edge1_selinux permissive; fi
+		if test "${selinux}" = "enforcing"; then setenv edge1_selinux enforcing; fi
+		if test "${bootlog}" = "1"; then setenv edge1_screen log; fi
+		if test "${bootlog}" = "0"; then setenv edge1_screen quiet; fi
+		# Quiet: no console on tty0, one logo (kernel/logo.ppm) in the middle, no
+		# cursor. tty0 comes first when it is there: the last console= is
+		# /dev/console, and that stays the serial port.
+		setenv edge1_con "fbcon=logo-pos:center,logo-count:1 vt.global_cursor_default=0"
+		if test "${edge1_screen}" = "log"; then setenv edge1_con "console=tty0"; fi
+		if test "${edge1_selinux}" = "permissive"; then
+			setenv edge1_con "${edge1_con} androidboot.selinux=permissive"
+		fi
 		if load ${devtype} ${devnum}:${distro_bootpart} ${edge1_raddr} ramdisk.img; then
 			setenv edge1_rsize ${filesize}
-			setenv bootargs "androidboot.boot_devices=${edge1_dev} androidboot.edge1.ui=${edge1_ui} androidboot.edge1.cec=${edge1_cec} androidboot.edge1.install=${edge1_install} @CMDLINE@"
+			setenv bootargs "androidboot.boot_devices=${edge1_dev} androidboot.edge1.ui=${edge1_ui} androidboot.edge1.cec=${edge1_cec} androidboot.edge1.install=${edge1_install} androidboot.edge1.reset=${edge1_reset} androidboot.edge1.safe=${edge1_safe} ${edge1_con} @CMDLINE@"
 			setenv edge1_stage booti
 			run edge1_log
 			echo "Edge1: booting Android from ${edge1_dev}"

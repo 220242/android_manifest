@@ -361,6 +361,8 @@ alive() {
 #                      HDMI-CEC): recorded here only
 #   pcie, system, install   boot.scr's too: the M.2 slot, Android on the NVMe,
 #                      the installer card
+#   reset, selinux, bootlog   boot.scr's: the factory reset (bin/edge1-reset.sh),
+#                      SELinux's mode and the kernel log on the screen
 # The image ships one with ready-made modes, commented in Russian, full speed
 # switched on (build/build-bootfs.sh has the file and the reasons).
 apply_options() {
@@ -377,7 +379,7 @@ apply_options() {
         # size the menus are drawn at (1080 or native).
         # And the disks: the M.2 slot (pcie), where Android lives (system=nvme) and
         # the installer card's target (install, bin/edge1-install-boot.sh).
-        case "$key" in vop|ui|cec|pcie|system|install) applied="$applied $key=$val"; continue ;; esac
+        case "$key" in vop|ui|cec|pcie|system|install|reset|selinux|bootlog) applied="$applied $key=$val"; continue ;; esac
         case "$val" in ''|*[!0-9]*) log "options: $key: not a number"; continue ;; esac
         case "$key" in
             cpu_big_max_mhz) big=$val ;;
@@ -513,6 +515,21 @@ debug_logs_off() {
     log "Bluetooth HCI log and Wi-Fi verbose logging off"
 }
 
+# boot.scr's count of boots in a row that did not complete (edge1-try.txt,
+# flash/boot.cmd): this one did. A safe boot leaves it: the enforcing ones before it
+# failed twice, and would again. Rewritten in place, as fatwrite left it.
+boot_ok() {
+    [ -n "$mounted" ] || return
+    if [ "$(getprop ro.boot.edge1.safe)" = 1 ]; then
+        log "safe boot (two boots in a row did not complete): SELinux $(getenforce)," \
+            "until edge1-try.txt is deleted from EDGE1BOOT"
+        return
+    fi
+    [ "$(tr -d '\000\r\n' < "$MNT/edge1-try.txt" 2> /dev/null)" = edge1_try=0 ] \
+        || echo edge1_try=0 > "$MNT/edge1-try.txt"
+    log "boot completed, SELinux $(getenforce)"
+}
+
 n=
 if [ -n "$mounted" ]; then
     apply_options
@@ -619,6 +636,7 @@ while :; do
     if [ -z "$done_at" ] && completed; then
         done_at=$t
         done_up=$(uptime_s)
+        boot_ok
         apply_zram
         # Wi-Fi verbose logging: wpa_supplicant's own debug lines in logcat. Card
         # 17's failed associations said no more than "status_code=16" without it.

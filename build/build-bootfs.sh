@@ -194,6 +194,9 @@ if reg:
     dump = size - console - pmsg
     console_off = (dump // record) * record if record else 0
 print(f"CMDLINE={cmdline}")
+# The boot script's fallback after unfinished boots needs edge1-bootwatch to report
+# the finished ones, and that runs on debuggable builds only.
+print("GUARD=" + ("1" if "androidboot.init_fatal_panic=true" in cmdline else "0"))
 print(f"KSZ={ksz}")
 print(f"KIMAGE={image_size}")
 print(f"RSZ={rsz}")
@@ -284,7 +287,7 @@ cat > "$WORK/edge1-options.txt" <<'EOF'
 # несколько, действует нижний: каждый режим задаёт все три предела.
 # Что применилось, видно в edge1-logs/boots.txt (options: ...).
 #
-# Разделы файла: логи, питание USB-C (pd=), память (zram= и запись на карту),
+# Разделы файла: логи, сброс и установка, питание USB-C (pd=), память (zram= и запись на карту),
 # видео (декодер и вывод на экран), режимы частот. Значение пишите сразу после "=", без пробелов; пояснение -
 # отдельной строкой с #, не в той же строке.
 
@@ -294,6 +297,36 @@ cat > "$WORK/edge1-options.txt" <<'EOF'
 # logs=0: на карту не пишется ничего - когда сборка проверена и логи больше
 # не нужны. Режимы ниже действуют и так. Переключается и в Edge1 Tools.
 logs=1
+
+# --- Сброс и загрузка -------------------------------------------------
+# reset=1 - сброс к заводским настройкам: при следующей загрузке удаляются все
+# приложения, аккаунты и настройки, потом строка сама закомментируется. То же
+# делает Android: Настройки - Настройки устройства - Сброс. Здесь - на случай,
+# если до настроек уже не добраться.
+#reset=1
+#
+# install - перенести систему с этой карты на диск платы:
+#   install=emmc         установить на eMMC. Всё, что на ней было, стирается.
+#   install=emmc-update  обновить систему, которая уже стоит на eMMC, до версии
+#                        с этой карты. Приложения и настройки остаются.
+#   install=nvme, install=nvme-update   то же для SSD в разъёме M.2.
+# За минуту до начала на экране появится предупреждение; отменить - выключить
+# питание. Строка потом сама закомментируется. Ход - в edge1-install.log.
+#install=emmc-update
+#
+# bootlog=1 - показывать при загрузке текст ядра, как до карты 33. Стандартно
+# экран чистый: логотип, потом заставка.
+#bootlog=1
+#
+# selinux - защита системы (SELinux). Стандартно с карты 33 она включена
+# (enforcing), как на обычной приставке. Если Android два раза подряд не
+# загрузился до конца, плата сама включает безопасный режим: SELinux только
+# предупреждает (permissive), на экране текст ядра. Чтобы вернуться к
+# обычному, удалите с карты файл edge1-try.txt.
+#   selinux=permissive   выключить защиту - если какое-то приложение или
+#                        устройство перестало работать с картой 33.
+#   selinux=enforcing    не отключать её даже в безопасном режиме.
+#selinux=permissive
 
 # --- Питание USB-C (PD) -----------------------------------------------
 # Плата питается через любой из двух разъёмов USB-C и сама просит у блока
@@ -467,6 +500,9 @@ gpu_max_mhz=800
 #cpu_little_max_mhz=816
 #gpu_max_mhz=297
 EOF
+# The count of boots in a row that did not complete (boot.cmd), pre-created like the
+# log above.
+printf 'edge1_try=0\n' > "$WORK/edge1-try.txt"
 cat > "$WORK/README.txt" <<'EOF'
 Khadas Edge1 - Android TV 14, boot partition
 ============================================
@@ -487,6 +523,11 @@ device and partition it ran from; the sizes are hex):
   booti           everything loaded and the kernel was started - from here on
                   it is the kernel's story, which is on the HDMI screen
   booti-returned  U-Boot refused to start the kernel
+
+edge1-try.txt counts boots in a row that never completed. Android sets it back to 0
+each time it is up. At 2 the next boots are safe ones: SELinux permissive and the
+kernel log on the screen (edge1_safe=1 in edge1-boot.log). Delete the file to go
+back to normal boots.
 
 edge1-pstore.bin is the previous kernel's log, saved from RAM by boot.scr before
 it starts the next one. It is only meaningful after a warm reset (a panic reboots
@@ -515,7 +556,8 @@ debugging. "pd" is the USB-C PD voltage the board asks its supply for (12V; pd=0
 for none), "vop" the display controller on HDMI (big; lit is the old one) and
 "ui" the size the menus are drawn at (1080, scaled up on a 4K TV; native for the
 TV's own mode), all applied by boot.scr; zram, sd_readahead_kb and sd_write_delay_s tune memory and
-the card's writes; video_hw, video_nv12, video_threads and video_copy_threads set
+the card's writes; reset=1 wipes apps and settings once (a factory reset), selinux and bootlog override the
+enforcing SELinux policy and the clean screen while booting; video_hw, video_nv12, video_threads and video_copy_threads set
 the video decoder; hdmi_audio=0 keeps the sound on the audio HAL's "Speaker"; hdmi_surround=0
 keeps HDMI sound stereo (2 and 3 are other ways to send Dolby and DTS). It says what each line does, in Russian. Edge1 Tools
 on the box changes the clock and logs lines.
@@ -529,6 +571,7 @@ rm -f "$RESULT"
 mkfs.vfat -n EDGE1BOOT -C "$RESULT" $(( size_mib * 1024 )) >/dev/null
 mcopy -i "$RESULT" "$WORK/boot.scr" "$WORK/boot.cmd" "$WORK/Image" "$WORK/ramdisk.img" \
       "$WORK/edge1.dtb" "$WORK/edge1-boot.log" "$WORK/README.txt" "$WORK/edge1-options.txt" \
+      "$WORK/edge1-try.txt" \
       "${extra[@]}" ::
 
 echo "==> bootfs.img (${size_mib}MiB FAT)"
