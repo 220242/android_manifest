@@ -315,12 +315,20 @@ not reachable from it.
   both untested here); a memcpy well above the copy's rate means the write-combined
   destination is (then: a cached destination - minigbm allocating video buffers from
   a cached dma-buf heap, imported into rockchip-drm for scanout). Either way the
-  copy itself is the bigger prize: zero copy (HW_DECODE.md phase 4), rkvdec's
-  CAPTURE buffers handed to SurfaceFlinger. That needs external/ffmpeg_codec2's
-  component and r75's Codec2 output path (`frameworks/av/media/codec2/hal/client/
-  output.cpp`, `vndk/platform/C2BqBuffer.cpp`) and minigbm's
-  `cros_gralloc_handle.h` from the owner's tree - not reachable from a cloud
-  session; asked for after card 32 was started. On a 1080p TV, 1080p60 plays at 60.
+  copy itself is the bigger prize: **zero copy, written for card 33 - not compiled
+  or run yet** (ffmpeg_codec2 0006, HW_DECODE.md phase 4; written against r75's
+  sources from the laptop): towards a surface, rkvdec's CAPTURE dmabuf goes out
+  wrapped in a hand-made minigbm handle, and Codec2's client attaches it to the
+  surface's queue. On the board: `zero copy: decoder buffers go to the display`
+  once in logcat, then `perf:` lines with the format `drm_prime` and copy ~0;
+  a `zero copy: ...; copying frames from now on` warning names why it fell back.
+  Risks to watch: a new GraphicBuffer import per frame in SurfaceFlinger (attach
+  rather than a fixed slot), an old frame flashing if the hold (4 frames,
+  `persist.vendor.edge1.hwdec_zerocopy_hold`) is too short, and SELinux under
+  enforcing (mediacodec.te lets the composer use mediacodec's fds and it and
+  SurfaceFlinger map the metadata memfd; checked with check-sepolicy, not on a
+  board). `video_zerocopy=0` in edge1-options.txt is the copy as before.
+  On a 1080p TV, 1080p60 plays at 60.
 * On a 4K TV the big VOP offers 3840x2160 modes, and Android picks the
   TV's preferred mode - the UI rendered at 4K by a Mali T860. Now capped: `ui=` in
   edge1-options.txt (default 1080) goes through boot.scr as androidboot.edge1.ui, and

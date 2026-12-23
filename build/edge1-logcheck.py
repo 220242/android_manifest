@@ -395,6 +395,14 @@ def check_video(lc, boot):
             print(f"     perf {size} {codec}: {len(v)} lines, fps {fps[0]:.0f}-{fps[-1]:.0f} "
                   f"(median {fps[len(fps) // 2]:.0f}), decode median {dec[len(dec) // 2]:.1f} ms, "
                   f"copy median {copy[len(copy) // 2]:.1f} ms")
+    # Zero copy (ffmpeg_codec2 0006, card 33 on): the decoder's buffers on screen,
+    # or why the frames were copied after all.
+    zc = [(lvl, msg) for lvl, tag, msg in lc if msg.startswith("zero copy: ")]
+    refused = [msg for lvl, msg in zc if msg.endswith("copying frames from now on")]
+    if refused:
+        report("WARN", "zero copy", f"{refused[0][len('zero copy: '):]} ({len(refused)} time(s))")
+    elif any(msg.startswith("zero copy: decoder buffers go to the display") for _, msg in zc):
+        report("OK", "zero copy", "decoder buffers went to the display without a copy")
 
 
 # The HDMI-CEC HAL (device/khadas/edge/hdmi), tag edge1-hdmi, from card 30 on.

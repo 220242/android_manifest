@@ -1,0 +1,452 @@
+From d65dbedeeea7ecff94b4d0df2186dfcaae6e1c73 Mon Sep 17 00:00:00 2001
+From: Khadas Edge1 Android TV <edge1@localhost>
+Date: Wed, 23 Dec 2026 10:00:00 +0000
+Subject: [PATCH] Video: send hardware frames to the display without copying
+ (zero copy)
+
+A 4K frame took 16-17 ms to copy into the surface's buffer, which held
+4K60 at 35-43 fps. Towards a surface, a DRM PRIME frame from the V4L2
+request hwaccel now goes out in the decoder's own buffer: its dmabuf is
+wrapped in a minigbm handle and output as a block from no pool, which
+Codec2's client attaches to the surface's queue. The last frames sent
+are held so the decoder does not overwrite one on screen. Anything else
+(no surface, an unexpected layout) maps and copies as before.
+
+persist.vendor.edge1.hwdec_zerocopy=false turns it off;
+persist.vendor.edge1.hwdec_zerocopy_hold sets how many frames are held.
+---
+ Android.mk                       |   6 +
+ C2FFMPEGVideoDecodeComponent.cpp | 311 ++++++++++++++++++++++++++-----
+ C2FFMPEGVideoDecodeComponent.h   |  20 ++
+ 3 files changed, 295 insertions(+), 42 deletions(-)
+
+diff --git a/Android.mk b/Android.mk
+index 098dc39..accfc87 100644
+--- a/Android.mk
++++ b/Android.mk
+@@ -43,6 +43,7 @@ LOCAL_SHARED_LIBRARIES := \
+     libavservices_minijail \
+     libbase \
+     libbinder \
++    libcutils \
+     libcodec2_hidl@1.2 \
+     libcodec2_soft_common \
+     libcodec2_vndk \
+@@ -54,6 +55,11 @@ LOCAL_SHARED_LIBRARIES := \
+     libswscale \
+     libutils
+ 
++# Zero copy (C2FFMPEGVideoDecodeComponent::zeroCopyBlock): _C2BlockFactory, and
++# minigbm's handle layout for the decoder's buffers.
++LOCAL_HEADER_LIBRARIES := libcodec2_internal
++LOCAL_C_INCLUDES += external/minigbm/cros_gralloc
++
+ include $(BUILD_EXECUTABLE)
+ 
+ include $(CLEAR_VARS)
+diff --git a/C2FFMPEGVideoDecodeComponent.cpp b/C2FFMPEGVideoDecodeComponent.cpp
+index ba3202b..b73a1c8 100644
+--- a/C2FFMPEGVideoDecodeComponent.cpp
++++ b/C2FFMPEGVideoDecodeComponent.cpp
+@@ -20,14 +20,25 @@
+ #include <utils/Timers.h>
+ #include <algorithm>
+ #include <atomic>
++#include <fcntl.h>
+ #include <pthread.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <unistd.h>
+ #include <vector>
+ 
++#include <C2AllocatorGralloc.h>
++#include <C2BlockInternal.h>
++#include <C2PlatformSupport.h>
+ #include <SimpleC2Interface.h>
++#include <cros_gralloc_handle.h>
+ #include "C2FFMPEGVideoDecodeComponent.h"
+ #include "ffmpeg_hwaccel.h"
+ 
+ extern "C" {
++#include "libavutil/hwcontext.h"
++#include "libavutil/hwcontext_drm.h"
+ #include "libavutil/imgutils.h"
+ }
+ 
+@@ -58,6 +69,12 @@ C2FFMPEGVideoDecodeComponent::C2FFMPEGVideoDecodeComponent(
+               0u, HAL_PIXEL_FORMAT_YCBCR_420_888)),
+       mCopyThreads(std::clamp(
+               base::GetIntProperty("persist.vendor.edge1.hwdec_copy_threads", 2), 1, 4)),
++      mZeroCopy(base::GetBoolProperty("persist.vendor.edge1.hwdec_zerocopy", true)),
++      mZeroCopyRefused(false),
++      mZeroCopyLogged(false),
++      mZeroCopyHold(std::clamp(
++              base::GetIntProperty("persist.vendor.edge1.hwdec_zerocopy_hold", 4), 0, 16)),
++      mZeroCopyCount(0),
+       mDecodeNs(0) {
+     ALOGD("C2FFMPEGVideoDecodeComponent: mediaType = %s", componentInfo->mediaType);
+ }
+@@ -193,6 +210,10 @@ c2_status_t C2FFMPEGVideoDecodeComponent::openDecoder() {
+ 
+ void C2FFMPEGVideoDecodeComponent::deInitDecoder() {
+     ALOGD("%p deInitDecoder: %p", this, mCtx);
++    // Frames held for the display: the handles sent out hold their own copies of
++    // the buffers' file descriptors, so the memory stays while it is shown; what
++    // the hold prevents is the decoder writing into it, and the decoder goes now.
++    releaseHeldFrames();
+     if (mFrame) {
+         // A hardware frame is mapped, not copied (ffmpeg_hwaccel_get_frame):
+         // let go of it while its decoder is still open.
+@@ -291,7 +312,11 @@ c2_status_t C2FFMPEGVideoDecodeComponent::receiveFrame(bool* hasPicture) {
+     int err = avcodec_receive_frame(mCtx, mFrame);
+ 
+     *hasPicture = false;
+-    if (err == 0) {
++    if (err == 0 && mZeroCopy && !mZeroCopyRefused && mFrame->format == AV_PIX_FMT_DRM_PRIME) {
++        // Kept as a hardware frame: outputFrame sends its buffer to the display,
++        // or maps it for the copy if it cannot.
++        *hasPicture = true;
++    } else if (err == 0) {
+         err = ffmpeg_hwaccel_get_frame(mCtx, mFrame);
+         if (err == 0) {
+             *hasPicture = true;
+@@ -580,6 +605,179 @@ c2_status_t C2FFMPEGVideoDecodeComponent::onFlush_sm() {
+     return C2_OK;
+ }
+ 
++namespace {
++
++// minigbm's handle (external/minigbm/cros_gralloc): its magic, and the bits of
++// its use flags (drv.h) a decoded video layer is allocated with.
++constexpr uint32_t kCrosGrallocMagic = 0xABCDDCBA;
++constexpr uint64_t kBoUseScanout = 1ull << 0;
++constexpr uint64_t kBoUseTexture = 1ull << 5;
++constexpr uint64_t kBoUseHwVideoDecoder = 1ull << 13;
++constexpr uint32_t kDrmFormatNV12 = 0x3231564e;  // fourcc_code('N', 'V', '1', '2')
++// What a video layer's buffer is used for: GPU_TEXTURE | COMPOSER_OVERLAY |
++// VIDEO_DECODER. No CPU access: a dmabuf imported into rockchip-drm cannot be
++// mapped through it, so only a surface (which never maps it) gets one.
++constexpr uint64_t kZeroCopyUsage = 0x100 | 0x800 | (1ull << 22);
++// The mapper keeps a buffer's metadata (dataspace, HDR) in a shared region after
++// the planes; CrosGralloc4Metadata is about 1.1 KiB.
++constexpr uint64_t kReservedRegionSize = 4096;
++
++}  // namespace
++
++void C2FFMPEGVideoDecodeComponent::zeroCopyRefuse(const char* why) {
++    if (!mZeroCopyRefused) {
++        ALOGW("zero copy: %s; copying frames from now on", why);
++    }
++    mZeroCopyRefused = true;
++}
++
++void C2FFMPEGVideoDecodeComponent::releaseHeldFrames() {
++    for (AVFrame* f : mHeldFrames) {
++        av_frame_free(&f);
++    }
++    mHeldFrames.clear();
++}
++
++// mFrame, a DRM PRIME frame from the V4L2 request hwaccel, as a graphic block
++// that is its own buffer: one dmabuf (VIDIOC_EXPBUF), NV12 with both planes in
++// it at the pitch and offset the decoder wrote them - the same buffer the VOP
++// then scans out. The handle is minigbm's own layout, so the mapper in the app
++// and in SurfaceFlinger imports it (drv_prime_bo_import) and drm_hwcomposer
++// reads it like any allocated buffer. The block comes from no pool, so Codec2's
++// client attaches it to the surface's queue (OutputBufferQueue::outputBuffer).
++c2_status_t C2FFMPEGVideoDecodeComponent::zeroCopyBlock(std::shared_ptr<C2GraphicBlock>* block) {
++    const AVDRMFrameDescriptor* desc = reinterpret_cast<const AVDRMFrameDescriptor*>(mFrame->data[0]);
++    const AVHWFramesContext* hwfc = mFrame->hw_frames_ctx ?
++            reinterpret_cast<const AVHWFramesContext*>(mFrame->hw_frames_ctx->data) : nullptr;
++    if (!desc || !hwfc || desc->nb_objects != 1 || desc->nb_layers != 1 ||
++            desc->layers[0].format != kDrmFormatNV12 || desc->layers[0].nb_planes != 2 ||
++            desc->objects[0].format_modifier != 0 /* DRM_FORMAT_MOD_LINEAR */) {
++        zeroCopyRefuse("not a linear NV12 frame in one buffer");
++        return C2_OMITTED;
++    }
++    const AVDRMLayerDescriptor& layer = desc->layers[0];
++    const int fd = desc->objects[0].fd;
++    const uint32_t pitch = layer.planes[0].pitch;
++    const uint32_t uvOffset = layer.planes[1].offset;
++    const uint64_t size = desc->objects[0].size;
++    // The buffer's own size: the decoder's coded size, which the frame is cropped
++    // from (a 1080p H.264 stream is coded 1088 high).
++    const uint32_t width = hwfc->width, height = hwfc->height;
++    if (layer.planes[0].offset != 0 || layer.planes[1].pitch != pitch ||
++            layer.planes[0].object_index != 0 || layer.planes[1].object_index != 0 ||
++            pitch < width || (uint64_t)uvOffset < (uint64_t)pitch * height ||
++            (uint64_t)uvOffset + (uint64_t)pitch * ((height + 1) / 2) > size ||
++            (uint32_t)mFrame->width > width || (uint32_t)mFrame->height > height || fd < 0) {
++        zeroCopyRefuse("unexpected plane layout");
++        ALOGW("zero copy: %ux%u pitch %u, chroma at %u, buffer %" PRIu64 ", frame %dx%d", width,
++              height, pitch, uvOffset, size, mFrame->width, mFrame->height);
++        return C2_OMITTED;
++    }
++    if (!mGrallocAllocator) {
++        c2_status_t err = GetCodec2PlatformAllocatorStore()->fetchAllocator(
++                C2PlatformAllocatorStore::GRALLOC, &mGrallocAllocator);
++        if (err != C2_OK || !mGrallocAllocator) {
++            zeroCopyRefuse("no gralloc allocator");
++            return C2_OMITTED;
++        }
++    }
++
++    struct stat st;
++    if (fstat(fd, &st) != 0) {
++        zeroCopyRefuse("cannot stat the decoder's buffer");
++        return C2_OMITTED;
++    }
++    int metaFd = memfd_create("edge1 zero copy metadata", MFD_CLOEXEC);
++    if (metaFd < 0 || ftruncate(metaFd, kReservedRegionSize) != 0) {
++        if (metaFd >= 0) close(metaFd);
++        zeroCopyRefuse("no memfd for the buffer's metadata");
++        return C2_OMITTED;
++    }
++    const int numFds = 3;  // the two planes (the same dmabuf twice) and the metadata
++    const int numInts = (sizeof(cros_gralloc_handle) - sizeof(native_handle_t)) / sizeof(int) - numFds;
++    native_handle_t* nh = native_handle_create(numFds, numInts);
++    if (!nh) {
++        close(metaFd);
++        return C2_NO_MEMORY;
++    }
++    cros_gralloc_handle* h = reinterpret_cast<cros_gralloc_handle*>(nh);
++    memset(reinterpret_cast<char*>(h) + sizeof(native_handle_t), 0,
++           sizeof(cros_gralloc_handle) - sizeof(native_handle_t));
++    for (int i = 0; i < DRV_MAX_FDS; i++) {
++        h->fds[i] = -1;
++    }
++    h->fds[0] = dup(fd);
++    h->fds[1] = dup(fd);
++    h->fds[2] = metaFd;
++    if (h->fds[0] < 0 || h->fds[1] < 0) {
++        native_handle_close(nh);
++        native_handle_delete(nh);
++        zeroCopyRefuse("cannot duplicate the decoder's buffer");
++        return C2_OMITTED;
++    }
++    h->num_planes = 2;
++    h->strides[0] = h->strides[1] = pitch;
++    h->offsets[0] = 0;
++    h->offsets[1] = uvOffset;
++    h->sizes[0] = uvOffset;
++    h->sizes[1] = size - uvOffset;
++    // The importing process keys its buffers by id. minigbm's allocator counts up
++    // from 1; the top bit and the dmabuf's inode keep these apart from those and
++    // from each other, and the same buffer gets the same id each time it is shown.
++    h->id = 0x80000000u | (uint32_t)(st.st_ino & 0x7fffffff);
++    h->width = width;
++    h->height = height;
++    h->format = kDrmFormatNV12;
++    h->tiling = 0;
++    h->format_modifier = 0;
++    h->use_flags = kBoUseScanout | kBoUseTexture | kBoUseHwVideoDecoder;
++    h->magic = kCrosGrallocMagic;
++    h->pixel_stride = pitch;
++    h->droid_format = HAL_PIXEL_FORMAT_YCBCR_420_888;
++    h->usage = kZeroCopyUsage;
++    h->reserved_region_size = kReservedRegionSize;
++    h->total_size = size + kReservedRegionSize;
++
++    C2Handle* c2Handle = WrapNativeCodec2GrallocHandle(nh, width, height,
++            HAL_PIXEL_FORMAT_YCBCR_420_888, kZeroCopyUsage, pitch);
++    native_handle_close(nh);  // the wrapped handle holds copies of the fds
++    native_handle_delete(nh);
++    if (!c2Handle) {
++        zeroCopyRefuse("cannot wrap the handle");
++        return C2_OMITTED;
++    }
++    std::shared_ptr<C2GraphicAllocation> alloc;
++    c2_status_t err = mGrallocAllocator->priorGraphicAllocation(c2Handle, &alloc);
++    if (err != C2_OK) {
++        native_handle_close(c2Handle);
++        native_handle_delete(c2Handle);
++        zeroCopyRefuse("gralloc refused the handle");
++        return C2_OMITTED;
++    }
++    *block = _C2BlockFactory::CreateGraphicBlock(alloc);
++    if (!*block) {
++        return C2_NO_MEMORY;
++    }
++
++    // Hold this frame, and with it the decoder's buffer, for the next few frames:
++    // until then the decoder cannot write a new picture into it while it is shown.
++    if (mZeroCopyHold > 0) {
++        AVFrame* held = av_frame_clone(mFrame);
++        if (held) {
++            mHeldFrames.push_back(held);
++        }
++        while (mHeldFrames.size() > mZeroCopyHold) {
++            av_frame_free(&mHeldFrames.front());
++            mHeldFrames.pop_front();
++        }
++    }
++    if (mZeroCopyCount++ == 0) {
++        ALOGI("zero copy: decoder buffers go to the display (%ux%u, pitch %u, chroma at %u, "
++              "held %zu frames)", width, height, pitch, uvOffset, mZeroCopyHold);
++    }
++    return C2_OK;
++}
++
+ c2_status_t C2FFMPEGVideoDecodeComponent::outputFrame(
+     const std::unique_ptr<C2Work>& work,
+     const std::shared_ptr<C2BlockPool> &pool
+@@ -610,54 +808,83 @@ c2_status_t C2FFMPEGVideoDecodeComponent::outputFrame(
+     }
+ 
+     std::shared_ptr<C2GraphicBlock> block;
+-    // NV12 frames (the hardware decoder's) go out as NV12: a flexible YUV
+-    // buffer, which minigbm allocates as NV12 with scanout allowed - the display
+-    // controller can show it on a plane of its own, while YV12 (minigbm takes
+-    // scanout off it) always went through the GPU. A device that refuses the
+-    // format gets YV12 from then on.
+-    bool flex = mFlexOutput && !mFlexOutputRefused && mFrame->format == AV_PIX_FMT_NV12;
+-    int halFormat = flex ? HAL_PIXEL_FORMAT_YCBCR_420_888 : HAL_PIXEL_FORMAT_YV12;
+-    const C2MemoryUsage usage(C2MemoryUsage::CPU_READ, C2MemoryUsage::CPU_WRITE);
+-    int64_t t0 = systemTime(SYSTEM_TIME_MONOTONIC);
+-
+-    err = pool->fetchGraphicBlock(mFrame->width, mFrame->height, halFormat, usage, &block);
+-    if (err != C2_OK && flex && err != C2_BLOCKING && err != C2_TIMED_OUT) {
+-        ALOGW("outputFrame: no NV12 (flexible YUV) output buffer, err = %d; YV12 from now on", err);
+-        mFlexOutputRefused = true;
+-        flex = false;
+-        halFormat = HAL_PIXEL_FORMAT_YV12;
+-        err = pool->fetchGraphicBlock(mFrame->width, mFrame->height, halFormat, usage, &block);
+-    }
+-
+-    if (err != C2_OK) {
+-        ALOGE("outputFrame: failed to fetch graphic block %d x %d (%x) err = %d",
+-              mFrame->width, mFrame->height, halFormat, err);
+-        return C2_CORRUPTED;
++    std::shared_ptr<C2Buffer> buffer;
++    err = C2_OK;
++    if (mFrame->format == AV_PIX_FMT_DRM_PRIME) {
++        // A hardware frame kept for zero copy (receiveFrame): towards a surface,
++        // its own buffer goes out; otherwise it is mapped here and copied below.
++        int64_t z0 = systemTime(SYSTEM_TIME_MONOTONIC);
++        if (pool->getAllocatorId() == C2PlatformAllocatorStore::BUFFERQUEUE &&
++                zeroCopyBlock(&block) == C2_OK) {
++            buffer = createGraphicBuffer(std::move(block),
++                                         C2Rect(mFrame->width, mFrame->height));
++            buffer->setInfo(mFlexPixelFormat);
++            // "copy" is the wrapping here: a handle, no pixels.
++            perfFrame(mDecodeNs, 0, 0, systemTime(SYSTEM_TIME_MONOTONIC) - z0);
++            mDecodeNs = 0;
++        } else {
++            if (!mZeroCopyLogged && !mZeroCopyRefused) {
++                mZeroCopyLogged = true;
++                ALOGI("zero copy: output is not to a surface (pool allocator %u); copying",
++                      (unsigned)pool->getAllocatorId());
++            }
++            if (ffmpeg_hwaccel_get_frame(mCtx, mFrame) != 0) {
++                ALOGE("outputFrame: cannot map the hardware frame");
++                return C2_CORRUPTED;
++            }
++        }
+     }
+-    int64_t t1 = systemTime(SYSTEM_TIME_MONOTONIC);
++    if (!buffer) {
++        // NV12 frames (the hardware decoder's) go out as NV12: a flexible YUV
++        // buffer, which minigbm allocates as NV12 with scanout allowed - the display
++        // controller can show it on a plane of its own, while YV12 (minigbm takes
++        // scanout off it) always went through the GPU. A device that refuses the
++        // format gets YV12 from then on.
++        bool flex = mFlexOutput && !mFlexOutputRefused && mFrame->format == AV_PIX_FMT_NV12;
++        int halFormat = flex ? HAL_PIXEL_FORMAT_YCBCR_420_888 : HAL_PIXEL_FORMAT_YV12;
++        const C2MemoryUsage usage(C2MemoryUsage::CPU_READ, C2MemoryUsage::CPU_WRITE);
++        int64_t t0 = systemTime(SYSTEM_TIME_MONOTONIC);
+ 
+-    C2GraphicView wView = block->map().get();
++        err = pool->fetchGraphicBlock(mFrame->width, mFrame->height, halFormat, usage, &block);
++        if (err != C2_OK && flex && err != C2_BLOCKING && err != C2_TIMED_OUT) {
++            ALOGW("outputFrame: no NV12 (flexible YUV) output buffer, err = %d; YV12 from now on", err);
++            mFlexOutputRefused = true;
++            flex = false;
++            halFormat = HAL_PIXEL_FORMAT_YV12;
++            err = pool->fetchGraphicBlock(mFrame->width, mFrame->height, halFormat, usage, &block);
++        }
+ 
+-    err = wView.error();
+-    if (err != C2_OK) {
+-        ALOGE("outputFrame: graphic view map failed err = %d", err);
+-        return C2_CORRUPTED;
+-    }
+-    int64_t t2 = systemTime(SYSTEM_TIME_MONOTONIC);
++        if (err != C2_OK) {
++            ALOGE("outputFrame: failed to fetch graphic block %d x %d (%x) err = %d",
++                  mFrame->width, mFrame->height, halFormat, err);
++            return C2_CORRUPTED;
++        }
++        int64_t t1 = systemTime(SYSTEM_TIME_MONOTONIC);
+ 
+-    err = getOutputBuffer(&wView);
+-    int64_t t3 = systemTime(SYSTEM_TIME_MONOTONIC);
+-    perfFrame(mDecodeNs, t1 - t0, t2 - t1, t3 - t2);
+-    mDecodeNs = 0;
+-    if (err == C2_OK) {
+-        std::shared_ptr<C2Buffer> buffer = createGraphicBuffer(std::move(block), C2Rect(mFrame->width, mFrame->height));
++        C2GraphicView wView = block->map().get();
+ 
+-        if (flex) {
+-            buffer->setInfo(mFlexPixelFormat);
+-        } else {
+-            buffer->setInfo(mIntf->getPixelFormatInfo());
++        err = wView.error();
++        if (err != C2_OK) {
++            ALOGE("outputFrame: graphic view map failed err = %d", err);
++            return C2_CORRUPTED;
+         }
++        int64_t t2 = systemTime(SYSTEM_TIME_MONOTONIC);
+ 
++        err = getOutputBuffer(&wView);
++        int64_t t3 = systemTime(SYSTEM_TIME_MONOTONIC);
++        perfFrame(mDecodeNs, t1 - t0, t2 - t1, t3 - t2);
++        mDecodeNs = 0;
++        if (err == C2_OK) {
++            buffer = createGraphicBuffer(std::move(block), C2Rect(mFrame->width, mFrame->height));
++
++            if (flex) {
++                buffer->setInfo(mFlexPixelFormat);
++            } else {
++                buffer->setInfo(mIntf->getPixelFormatInfo());
++            }
++        }
++    }
++    if (err == C2_OK) {
+         if (work && c2_cntr64_t(mFrame->best_effort_timestamp) == work->input.ordinal.frameIndex) {
+             prunePendingWorksUntil(work);
+             work->worklets.front()->output.configUpdate = std::move(configUpdate);
+diff --git a/C2FFMPEGVideoDecodeComponent.h b/C2FFMPEGVideoDecodeComponent.h
+index da7b76e..b66a1ca 100644
+--- a/C2FFMPEGVideoDecodeComponent.h
++++ b/C2FFMPEGVideoDecodeComponent.h
+@@ -85,6 +85,26 @@ private:
+     // Threads that copy a frame above 1080p into the output buffer.
+     int mCopyThreads;
+ 
++    // Zero copy (persist.vendor.edge1.hwdec_zerocopy, default on): a hardware
++    // frame goes to the display in the decoder's own buffer - its dmabuf wrapped
++    // in a minigbm handle, which Codec2's client attaches to the surface's queue
++    // - instead of being copied into one of the queue's buffers. Only towards a
++    // surface (a buffer-queue pool); anything else, or a frame that cannot be
++    // wrapped, is mapped and copied as before.
++    bool mZeroCopy;
++    bool mZeroCopyRefused;
++    bool mZeroCopyLogged;
++    // The decoder reuses a buffer once nothing holds its frame, and nothing tells
++    // this process when the display is done with one: the last frames sent are
++    // held a little longer (persist.vendor.edge1.hwdec_zerocopy_hold, default 4).
++    size_t mZeroCopyHold;
++    std::deque<AVFrame*> mHeldFrames;
++    std::shared_ptr<C2Allocator> mGrallocAllocator;
++    uint32_t mZeroCopyCount;
++    c2_status_t zeroCopyBlock(std::shared_ptr<C2GraphicBlock>* block);
++    void zeroCopyRefuse(const char* why);
++    void releaseHeldFrames();
++
+     // Where a frame's time goes, logged every two seconds while decoding.
+     struct Perf {
+         int64_t windowStartNs = 0;
+-- 
+2.43.0
+

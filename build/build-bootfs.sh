@@ -426,6 +426,12 @@ pd=12
 # но память у ядер общая, и выигрыш меньше.
 #video_copy_threads=1
 #
+# video_zerocopy=0 - кадр копируется в буфер экрана, как до карты 33.
+# Стандартно (с карты 33) декодер отдаёт на экран свой собственный буфер,
+# без копии: копия 4K-кадра занимала 16-17 мс, и 4K60 шло на 35-43 к/с.
+# Если видео мигает, показывает старые кадры или не идёт - поставьте 0.
+#video_zerocopy=0
+#
 # hdmi_audio=0 - звук идёт на устройство «Динамик», как до карты 29.
 # Стандартно (с карты 29) Android видит выход HDMI как HDMI: так плееры
 # узнают, что звук идёт на телевизор, и появляются настройки объёмного
@@ -558,7 +564,7 @@ for none), "vop" the display controller on HDMI (big; lit is the old one) and
 "ui" the size the menus are drawn at (1080, scaled up on a 4K TV; native for the
 TV's own mode), all applied by boot.scr; zram, sd_readahead_kb and sd_write_delay_s tune memory and
 the card's writes; reset=1 wipes apps and settings once (a factory reset), selinux and bootlog override the
-enforcing SELinux policy and the clean screen while booting; video_hw, video_nv12, video_threads and video_copy_threads set
+enforcing SELinux policy and the clean screen while booting; video_hw, video_nv12, video_threads, video_copy_threads and video_zerocopy set
 the video decoder; hdmi_audio=0 keeps the sound on the audio HAL's "Speaker"; hdmi_surround=0
 keeps HDMI sound stereo (2 and 3 are other ways to send Dolby and DTS). It says what each line does, in Russian. Edge1 Tools
 on the box changes the clock and logs lines.

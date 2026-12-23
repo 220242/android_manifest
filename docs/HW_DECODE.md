@@ -203,12 +203,26 @@ the big VOP's plane 0, scaled there, the GPU idle at 200 MHz. Two things left:
   threads take in turn (`persist.vendor.edge1.hwdec_copy_threads`, 1-4;
   `video_copy_threads` in edge1-options.txt).
 
-### Phase 4 - zero copy
+### Phase 4 - zero copy (card 33, not compiled or run yet)
 
-Phase 3d still copies every frame, now plane by plane into an NV12 buffer the VOP
-scans out. What is left is the copy itself (14-17 ms per 4K frame, a CPU core and
-memory bandwidth): zero copy - the decoder's DRM PRIME buffer handed to
-SurfaceFlinger as a gralloc buffer minigbm imports.
+**Card 30:** 4K60 at 35-43 fps - the copy into the output buffer 16-17 ms per frame
+with one thread or two, ~0.75 GB/s: memory-bound. So the copy goes.
+
+* **ffmpeg_codec2** (`patches/external/ffmpeg_codec2/0006`): a hardware frame stays
+  a DRM PRIME frame (no map) until outputFrame. When the block pool is a
+  BufferQueue one (output to a surface), the frame's one dmabuf - NV12, both planes
+  at the decoder's pitch, sized to the coded size - is wrapped in a
+  `cros_gralloc_handle` built by hand (minigbm's layout: the dmabuf twice for the
+  two planes, a 4 KiB memfd for the mapper's metadata region, an id from the
+  dmabuf's inode with the top bit set), then `WrapNativeCodec2GrallocHandle`,
+  `priorGraphicAllocation`, `_C2BlockFactory::CreateGraphicBlock`. A block from no
+  pool is attached to the surface's queue by Codec2's client
+  (`OutputBufferQueue::outputBuffer`). The last 4 frames are held
+  (`persist.vendor.edge1.hwdec_zerocopy_hold`, 0-16) so FFmpeg doesn't decode into
+  a buffer still on screen. Anything else - no surface (the CPU can't map a dmabuf
+  imported into rockchip-drm), a layout that isn't linear NV12 in one buffer, a
+  refused handle - maps and copies as in phase 3e, and says why once in logcat.
+  `persist.vendor.edge1.hwdec_zerocopy=false` (`video_zerocopy=0`) turns it off.
 
 ## Checking it
 
