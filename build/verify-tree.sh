@@ -974,7 +974,7 @@ if [[ -d "$SEDIR" ]]; then
                 misc_block_device boot_block_device recovery_block_device
                 hal_graphics_allocator_default_exec same_process_hal_file
                 console_device swap_block_device sysfs_extcon sysfs_wakeup
-                mediacodec_exec
+                mediacodec_exec sysfs_batteryinfo exfat vendor_misc_writer_exec
                 hal_graphics_mapper_service"
     missing_types=0
     while read -r t; do
@@ -1455,6 +1455,15 @@ if grep -q 'Edge1Tools' "$DEV/device.mk" && [[ -f "$DEV/apps/Edge1Tools/Android.
     ok "Edge1Tools (the installer of those apps) is built and installed"
 else
     err "device.mk or apps/Edge1Tools is missing Edge1Tools; nothing would install the bundled apps"
+fi
+# Edge1Home is the only launcher on the image, and Edge1 Tools names its screensaver.
+if grep -q '^    Edge1Home' "$DEV/device.mk" && [[ -f "$DEV/apps/Edge1Home/Android.bp" ]] \
+    && grep -q 'org.edge1.home/org.edge1.home.ClockDream' "$DEV/apps/Edge1Tools/src/org/edge1/tools/Defaults.java" \
+    && grep -q 'android:name=".ClockDream"' "$DEV/apps/Edge1Home/AndroidManifest.xml"; then
+    ok "Edge1Home (the launcher) is built and installed, its screensaver is the default one"
+else
+    err "Edge1Home is not installed, or Defaults.java names a screensaver it does not have:"
+    err "  without a launcher the TV stays black after the boot"
 fi
 echo
 

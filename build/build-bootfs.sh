@@ -196,7 +196,8 @@ if reg:
 print(f"CMDLINE={cmdline}")
 # The boot script's fallback after unfinished boots needs edge1-bootwatch to report
 # the finished ones, and that runs on debuggable builds only.
-print("GUARD=" + ("1" if "androidboot.init_fatal_panic=true" in cmdline else "0"))
+guard = int("androidboot.init_fatal_panic=true" in cmdline)
+print(f"GUARD={guard}")
 print(f"KSZ={ksz}")
 print(f"KIMAGE={image_size}")
 print(f"RSZ={rsz}")

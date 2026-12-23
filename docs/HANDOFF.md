@@ -274,6 +274,23 @@ not reachable from it.
 
 ## Open, in rough order
 
+* Release polish (2026-12-23), first in card 33; what it holds is in docs/RELEASE.md. **Not
+  yet run on a board.** Tested off it: the boot script in U-Boot's sandbox
+  (`build/dev/test-bootscr-options.sh`), the board scripts
+  (`build/dev/test-edge1-scripts.sh`), the SELinux policy against r75's
+  (`build/dev/check-sepolicy.sh`, userdebug and user), the apps under Robolectric. To
+  look at on the first card, in this order:
+  - it boots at all with SELinux enforcing: `boots.txt`, and edge1-logcheck's "SELinux"
+    line, which lists what was denied. Two failed boots make a safe one by themselves;
+    `selinux=permissive` in edge1-options.txt is the switch.
+  - Bluetooth: its app is signed with AOSP's own test certificate (it comes prebuilt in
+    the btservices APEX) and got no SELinux domain of its own; mac_permissions.xml names
+    that certificate now. No remote and "bluetooth" denied: look there first.
+  - the logo on HDMI, then the animation, with no kernel text between.
+  - the setup: pairing opens by itself with no remote connected, and closes once there is.
+  - `edge1-reset` lines in dmesg after a reset from Settings.
+  - U-Boot takes 16 words a command (CONFIG_SYS_MAXARGS): the card's edge1-boot.log was
+    garbage up to card 32 because `env export` had 21. check-uboot-script.py counts now.
 * Whole-tree review (2026-12-23), first in card 32. **Not yet run on a board**; the
   scripts are tested off it with `build/dev/test-edge1-scripts.sh`. To check there:
   - The installers (`install=`, adb, `flash-emmc.sh`) zero misc, metadata and the
@@ -325,13 +342,6 @@ not reachable from it.
   `Edge1Launcher` lines in logcat say what Android had at boot.
 * PD stays to be watched (power.txt); full speed is the default mode now.
   Edge1 Tools' Power card and the logs switch, still untried.
-* Bluetooth signing (task left from card 22): packages.txt on card 23 shows
-  com.android.bluetooth (in the btservices APEX, `Bluetooth@AP2A.240805.005.S4`,
-  built from source) signed with d77294ce - AOSP's test key - while Soong resolves
-  `certificate: "bluetooth"` against PRODUCT_DEFAULT_DEV_CERTIFICATE's directory
-  (vendor/edge1-priv/keys), which platform and networkstack apps did get. Check the
-  APK in out/ with apksigner before guessing; matters for an enforcing build
-  (mac_permissions seinfo), not for the permissive one.
 * Power: card 23 ran 920s without a reset; card 24 reset five times at 5V (no PD).
   Card 25 negotiates PD; next a long session at full speed.
 * Hardware video decode: docs/HW_DECODE.md. Phases 1-3 confirmed (cards 21, 23);

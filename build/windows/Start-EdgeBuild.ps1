@@ -32,6 +32,9 @@
     Run a single stage instead of all of them. Stages run in this order:
     Check, Wsl, Distro, Tune, Provision, Sync, Kernel, Build.
 
+.PARAMETER Variant
+    userdebug (testing) or user (docs/RELEASE.md); empty keeps the last one.
+
 .PARAMETER Force
     Re-run a stage that the state file records as already complete.
 
@@ -81,6 +84,13 @@ param(
     # putting the tree on the large drive.
     [ValidatePattern('^[A-Za-z0-9._-]+$')]
     [string] $DistroName = 'Edge1Build',
+
+    # userdebug: the cards for testing - logs on the card, adb root, the fallback after
+    # two boots that did not complete, the installer card. user: for a box that is
+    # done with testing, with none of these (docs/RELEASE.md). Empty: as the last
+    # time, userdebug at first. Another variant re-runs Build.
+    [ValidateSet('','userdebug','user')]
+    [string] $Variant = '',
 
     [switch] $Force
 )
@@ -294,6 +304,27 @@ function Set-Done { param([string] $Name)
     if ($s.completed -notcontains $Name) {
         $s.completed = @($s.completed) + $Name
     }
+    $s | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $script:StatePath -Encoding UTF8
+}
+
+# The variant of the last Build stage, kept in the state file.
+function Get-Variant {
+    if ($Variant) { return $Variant }
+    $s = Get-State
+    if ($s.PSObject.Properties.Name -contains 'variant') { return $s.variant }
+    return 'userdebug'
+}
+
+# -Variant other than the last one: what Build left in out/ is the other image.
+function Update-Variant {
+    $s = Get-State
+    $was = if ($s.PSObject.Properties.Name -contains 'variant') { $s.variant } else { 'userdebug' }
+    $now = Get-Variant
+    if ($was -ne $now) {
+        Write-Warn2 "variant $was -> $now; Build will re-run"
+        $s.completed = @(@($s.completed) | Where-Object { $_ -ne 'Build' })
+    }
+    $s | Add-Member -NotePropertyName 'variant' -NotePropertyValue $now -Force
     $s | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $script:StatePath -Encoding UTF8
 }
 
@@ -926,7 +957,8 @@ function Stage-Build {
     Write-Warn2 'Nothing in this tree has ever been booted. The build completing'
     Write-Warn2 'says the image is well-formed, not that it works. docs/STATUS.md'
     Write-Warn2 'lists what is unwired - hardware video decode and Bluetooth.'
-    $rc = Invoke-InDistro -Command '~/android_khadas/android_manifest/build/windows/provision-wsl.sh build' -AllowFailure
+    $rc = Invoke-InDistro -Command ("EDGE1_VARIANT=$(Get-Variant) " +
+        '~/android_khadas/android_manifest/build/windows/provision-wsl.sh build') -AllowFailure
 
     Write-Info "logs and the flash pack are under the distro's home, reachable"
     Write-Info "from Explorer at: \\wsl.localhost\$($script:DistroName)\home\builder\android_khadas"
@@ -1073,6 +1105,10 @@ function Test-StageOutputs {
 
 $started = Get-Date
 try {
+    if ($Variant) {
+        New-Item -ItemType Directory -Path $Root -Force | Out-Null
+        Update-Variant
+    }
     foreach ($s in $order) {
         if ($Stage -ne 'All' -and $Stage -ne $s.Name) { continue }
         if ($Stage -eq 'All' -and ($alwaysRun -notcontains $s.Name) -and (Test-Done $s.Name)) {

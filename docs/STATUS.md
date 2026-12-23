@@ -34,7 +34,7 @@ guarded by `verify-tree.sh`.
 | Soong, Kati, compile (167136 targets first run) | works |
 | sepolicy, VINTF, `build.prop` | pass / generated (VINTF at `target-level="7"`) |
 | `boot.img`, `recovery.img`, `vbmeta.img`, `super.img` (raw, not sparse) | build |
-| Kernel command line | now carries `verifiedbootstate=orange`; userdebug adds `console=tty0`, `init_fatal_panic`, `selinux=permissive`. Needs a rebuild to reach `boot.img` |
+| Kernel command line | now carries `verifiedbootstate=orange`; userdebug adds `init_fatal_panic` (up to card 32 also `console=tty0` and `selinux=permissive`). Needs a rebuild to reach `boot.img` |
 | `bootfs.img` (partition 1: `boot.scr` + `Image`/`ramdisk.img`/`edge1.dtb` for the eMMC's U-Boot) | 512MiB (boot files + `edge1-logs`); script limited to 2022.07's commands (checked at build time) and run through distro boot on a v2022.07 sandbox: files byte-exact, `bootargs` right, log written, fallback to the eMMC intact. **On the board: reached `booti`** (`edge1-boot.log`). Now also saves the previous kernel's ramoops region as `edge1-pstore.bin` |
 | U-Boot (mainline v2026.07) | builds; `bootcmd` rewritten with per-medium `boot_devices` and `;`-joined attempts, tested in the sandbox. **Never run on this board** — see TST mode in `BOOT.md` |
 | Images: `edge1-sdcard.img`, `edge1-emmc.img`, `edge1-nvme.img` | build, now with `bootfs` first |
@@ -500,10 +500,9 @@ Rockchip's own gralloc did.
    so the device declares itself unlocked; dm-verity still runs. Lifting that for a
    `user` build means `CONFIG_AVB_VERIFY` and `avb verify` in U-Boot, and a bootfs
    script that does the same or is retired in favour of our U-Boot in SPI NOR.
-4. **SELinux is permissive on userdebug.** Deliberately, for the first boot: the denials
-   are logged and can be collected with `adb shell dmesg | grep avc` and fixed. The
-   boot medium's partitions are now labelled; nothing else in the policy has met a
-   running system yet.
+4. **SELinux is enforcing from card 33 on**, with rules for everything card 30 logged as
+   denied, and a fallback to permissive after two boots that did not complete
+   ([BOOT.md](BOOT.md#quiet-enforcing-and-back)). No board has run it yet.
 5. **Hardware video decode is not wired up.** The kernel has both decoders as V4L2
    stateless devices (rkvdec: H.264, VP9; hantro: MPEG-2, VP8), which no Android
    codec in the tree can drive: `external/v4l2_codec2` is stateful-only and
