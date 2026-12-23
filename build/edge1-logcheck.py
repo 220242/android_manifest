@@ -290,6 +290,19 @@ def check_audio(lc, boot):
             details.append("HDMI has full volume: CEC took the TV as the volume (the TV's remote sets it)")
     else:
         details.append("no audio.txt snapshot")
+    # The audio HAL's own lines (patches/hardware/interfaces/0002): what the sink said it
+    # takes, and each multichannel or bitstream playback.
+    sinks = [m.group(1) for _, tag, msg in lc if tag == "AHAL_ModulePrimary"
+             for m in [re.search(r"HDMI sink (.*)", msg)] if m]
+    plays = [m.group(1) for _, tag, msg in lc if tag == "AHAL_StreamPrimary"
+             for m in [re.search(r"HDMI plays (.*)", msg)] if m]
+    if sinks:
+        details.append(f"sink {sinks[-1]}")
+        if "ELD missing" in sinks[-1]:
+            status = "WARN" if status == "OK" else status
+            details.append("no EDID audio data: stereo only (was the TV on at boot?)")
+    if plays:
+        details.append(f"surround played {len(plays)} time(s), last: {plays[-1]}")
     if ahal:
         status = "FAIL"
         details.append(f"{len(ahal)} AHAL_ error(s), first: {ahal[0]}")

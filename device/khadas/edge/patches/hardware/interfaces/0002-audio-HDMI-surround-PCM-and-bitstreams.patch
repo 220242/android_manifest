@@ -1,0 +1,1010 @@
+From: Khadas Edge1 Android TV <edge1@localhost>
+Date: Wed, 23 Dec 2026 09:00:00 +0000
+Subject: [PATCH] audio: primary module plays 5.1/7.1 PCM and Dolby/DTS over HDMI
+
+Khadas Edge1 (RK3399), Android 14. On top of 0001, which connects "HDMI Out"
+with fixed stereo profiles.
+
+- Connecting an HDMI port the configuration gives no profiles reads the sink's
+  ELD (the HDMI codec's "ELD" control, opening the PCM once so that the driver
+  refreshes it) and builds the profiles from it: 16-bit PCM in stereo, 5.1 and
+  7.1 as the sink reports, AC-3, E-AC-3 (with Atmos), DTS. No ELD: stereo only.
+- Direct streams. Encoded formats are listed for applications to see, but a
+  stream of one is refused: AudioFlinger then wraps the data itself (IEC 61937)
+  and opens the IEC958_NONAUDIO mix port with a 16-bit stereo carrier, which
+  has its own profiles (E-AC-3 needs 192 kHz).
+- The HDMI output takes one stream at a time. A direct one takes it from the
+  mixed one, whose data is dropped until the direct one pauses or closes.
+- Multichannel PCM is reordered (HDMI has LFE before FC) and gets the volume
+  here: AudioFlinger applies none to a direct stream and the output has no
+  control. A bitstream is only muted.
+- Bitstream samples carry their own IEC 60958 channel status, saying "not PCM"
+  (kernel patch 0012). Which end of the 21-bit sample the block start flag has
+  is not documented where this was written: persist.vendor.edge1.hdmi_surround
+  = 1 (default) and 2 choose, 3 sends the bare 16-bit carrier, 0 leaves the
+  output stereo.
+
+HdmiFormats.h has the ELD and sample layout code, tested on the build machine
+(build/dev/test-hdmi-formats.py). Not yet run on the board.
+---
+ audio/aidl/default/ModulePrimary.cpp               | 160 +++++++++-
+ .../aidl/default/include/core-impl/ModulePrimary.h |   9 +
+ .../aidl/default/include/core-impl/StreamPrimary.h |  46 ++-
+ audio/aidl/default/primary/HdmiFormats.h           | 225 ++++++++++++++
+ audio/aidl/default/primary/StreamPrimary.cpp       | 342 ++++++++++++++++++++-
+ 5 files changed, 764 insertions(+), 18 deletions(-)
+
+diff --git a/audio/aidl/default/ModulePrimary.cpp b/audio/aidl/default/ModulePrimary.cpp
+index 0419628..84f60b3 100755
+--- a/audio/aidl/default/ModulePrimary.cpp
++++ b/audio/aidl/default/ModulePrimary.cpp
+@@ -19,22 +19,83 @@
+ #define LOG_TAG "AHAL_ModulePrimary"
+ #include <Utils.h>
+ #include <android-base/logging.h>
++#include <android-base/properties.h>
++#include <media/stagefright/foundation/MediaDefs.h>
+ 
+ #include "core-impl/ModulePrimary.h"
+ #include "core-impl/StreamPrimary.h"
+ #include "core-impl/Telephony.h"
++#include "core-impl/utils.h"
++#include "primary/HdmiFormats.h"
+ 
++using aidl::android::hardware::audio::common::isBitPositionFlagSet;
+ using aidl::android::hardware::audio::common::SinkMetadata;
+ using aidl::android::hardware::audio::common::SourceMetadata;
++using aidl::android::media::audio::common::AudioChannelLayout;
+ using aidl::android::media::audio::common::AudioDeviceDescription;
++using aidl::android::media::audio::common::AudioFormatDescription;
++using aidl::android::media::audio::common::AudioFormatType;
++using aidl::android::media::audio::common::AudioIoFlags;
+ using aidl::android::media::audio::common::AudioOffloadInfo;
++using aidl::android::media::audio::common::AudioOutputFlags;
+ using aidl::android::media::audio::common::AudioPort;
+ using aidl::android::media::audio::common::AudioPortConfig;
+ using aidl::android::media::audio::common::AudioPortExt;
++using aidl::android::media::audio::common::AudioProfile;
+ using aidl::android::media::audio::common::MicrophoneInfo;
++using aidl::android::media::audio::common::PcmType;
+ 
+ namespace aidl::android::hardware::audio::core {
+ 
++namespace {
++
++bool hasOutputFlag(const AudioIoFlags& flags, AudioOutputFlags flag) {
++    return flags.getTag() == AudioIoFlags::Tag::output &&
++           isBitPositionFlagSet(flags.get<AudioIoFlags::Tag::output>(), flag);
++}
++
++bool isHdmiDevicePort(const AudioPort& port) {
++    return port.ext.getTag() == AudioPortExt::Tag::device &&
++           port.ext.get<AudioPortExt::Tag::device>().device.type.connection ==
++                   AudioDeviceDescription::CONNECTION_HDMI;
++}
++
++AudioChannelLayout layout(int32_t mask) {
++    return AudioChannelLayout::make<AudioChannelLayout::Tag::layoutMask>(mask);
++}
++
++AudioProfile pcm16Profile(const std::vector<AudioChannelLayout>& masks,
++                          const std::vector<int32_t>& rates) {
++    AudioProfile profile;
++    profile.format.type = AudioFormatType::PCM;
++    profile.format.pcm = PcmType::INT_16_BIT;
++    profile.channelMasks = masks;
++    profile.sampleRates = rates;
++    return profile;
++}
++
++// The compressed formats the sink decodes, as applications name them.
++std::vector<AudioProfile> encodedProfiles(const primary::hdmi::SinkCaps& caps) {
++    std::vector<AudioProfile> profiles;
++    auto add = [&](const char* encoding, uint8_t rates, bool is71) {
++        if (rates == 0) return;
++        AudioProfile profile;
++        profile.format.encoding = encoding;
++        profile.channelMasks = {layout(AudioChannelLayout::LAYOUT_STEREO),
++                                layout(AudioChannelLayout::LAYOUT_5POINT1)};
++        if (is71) profile.channelMasks.push_back(layout(AudioChannelLayout::LAYOUT_7POINT1));
++        profile.sampleRates = primary::hdmi::ratesFromMask(rates);
++        profiles.push_back(std::move(profile));
++    };
++    add(::android::MEDIA_MIMETYPE_AUDIO_AC3, caps.ac3Rates, false);
++    add(::android::MEDIA_MIMETYPE_AUDIO_EAC3, caps.eac3Rates, true);
++    if (caps.eac3Joc) add(::android::MEDIA_MIMETYPE_AUDIO_EAC3_JOC, caps.eac3Rates, true);
++    add(::android::MEDIA_MIMETYPE_AUDIO_DTS, caps.dtsRates, false);
++    return profiles;
++}
++
++}  // namespace
++
+ ndk::ScopedAStatus ModulePrimary::getTelephony(std::shared_ptr<ITelephony>* _aidl_return) {
+     if (!mTelephony) {
+         mTelephony = ndk::SharedRefBase::make<Telephony>();
+@@ -56,6 +117,14 @@ ndk::ScopedAStatus ModulePrimary::createInputStream(StreamContext&& context,
+ ndk::ScopedAStatus ModulePrimary::createOutputStream(
+         StreamContext&& context, const SourceMetadata& sourceMetadata,
+         const std::optional<AudioOffloadInfo>& offloadInfo, std::shared_ptr<StreamOut>* result) {
++    if (context.getFormat().type != AudioFormatType::PCM) {
++        // The profiles name the compressed formats so that applications know of them, but
++        // the framework has to wrap them (IEC 61937), and does when this fails: it opens
++        // the IEC958_NONAUDIO mix port, with the carrier as 16-bit PCM.
++        LOG(DEBUG) << __func__ << ": " << context.getFormat().toString()
++                   << " is only taken as an IEC 61937 stream in 16-bit PCM";
++        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
++    }
+     return createStreamInstance<StreamOutPrimary>(result, std::move(context), sourceMetadata,
+                                                   offloadInfo);
+ }
+@@ -70,20 +139,95 @@ int32_t ModulePrimary::getNominalLatencyMs(const AudioPortConfig&) {
+ 
+ // An HDMI sink plays to the same ALSA PCM as the built-in ports (StreamPrimary:
+ // PrimaryMixer::kAlsaCard / kAlsaDevice), which on a TV box whose only card is the
+-// HDMI codec is the HDMI output itself. Connecting it keeps the profiles the
+-// configuration gives the port: what the PCM accepts, not what the sink's EDID
+-// offers, since the mix port feeding it is static too. Other external devices are
+-// refused as before.
++// HDMI codec is the HDMI output itself. The connected port gets the profiles the sink
++// reports (its ELD, made by the kernel from the EDID): stereo PCM always, multichannel
++// PCM and the compressed formats when the sink takes them. Module gives them to the mix
++// ports the configuration leaves without profiles, the direct ones; the static mix port
++// ("primary output") keeps its own. A port whose profiles the configuration does set
++// keeps them. Other external devices are refused as before.
+ ndk::ScopedAStatus ModulePrimary::populateConnectedDevicePort(AudioPort* audioPort,
+                                                               int32_t nextPortId) {
+-    if (audioPort->ext.getTag() == AudioPortExt::Tag::device &&
+-        audioPort->ext.get<AudioPortExt::Tag::device>().device.type.connection ==
+-                AudioDeviceDescription::CONNECTION_HDMI) {
++    if (!isHdmiDevicePort(*audioPort)) {
++        return Module::populateConnectedDevicePort(audioPort, nextPortId);
++    }
++    if (!audioPort->profiles.empty()) {
+         LOG(DEBUG) << __func__ << ": HDMI device port " << audioPort->id
+                    << " connected, profiles as configured";
+         return ndk::ScopedAStatus::ok();
+     }
+-    return Module::populateConnectedDevicePort(audioPort, nextPortId);
++    primary::hdmi::SinkCaps caps;
++    const bool isSurroundAllowed =
++            ::android::base::GetIntProperty("persist.vendor.edge1.hdmi_surround", 1) != 0;
++    if (isSurroundAllowed) caps = StreamPrimary::readHdmiSinkCaps();
++    LOG(INFO) << __func__ << ": HDMI sink \"" << caps.name << "\", ELD "
++              << (caps.valid ? "read" : isSurroundAllowed ? "missing" : "ignored") << ": PCM "
++              << caps.pcmChannels << " channels; AC3 " << (caps.ac3Rates != 0) << ", E-AC3 "
++              << (caps.eac3Rates != 0) << ", Atmos " << caps.eac3Joc << ", DTS "
++              << (caps.dtsRates != 0);
++
++    std::vector<AudioChannelLayout> masks = {layout(AudioChannelLayout::LAYOUT_STEREO)};
++    if (caps.pcmChannels >= 6) masks.push_back(layout(AudioChannelLayout::LAYOUT_5POINT1));
++    if (caps.pcmChannels >= 8) masks.push_back(layout(AudioChannelLayout::LAYOUT_7POINT1));
++    const auto encoded = encodedProfiles(caps);
++    // The first profile is the default one, which the framework opens to see the rest.
++    audioPort->profiles = {pcm16Profile(masks, primary::hdmi::ratesFromMask(caps.pcmRates))};
++    audioPort->profiles.insert(audioPort->profiles.end(), encoded.begin(), encoded.end());
++
++    const std::vector<AudioChannelLayout> stereo = {
++            layout(AudioChannelLayout::LAYOUT_STEREO)};
++    mBitstreamProfiles.clear();
++    if (caps.takesBitstream()) {
++        const auto rates = primary::hdmi::ratesFromMask(primary::hdmi::carrierRates(caps));
++        AudioProfile carrier = pcm16Profile(stereo, rates);
++        mBitstreamProfiles.push_back(carrier);
++        carrier.format.type = AudioFormatType::NON_PCM;
++        carrier.format.encoding = ::android::MEDIA_MIMETYPE_AUDIO_IEC61937;
++        mBitstreamProfiles.push_back(carrier);
++        mBitstreamProfiles.insert(mBitstreamProfiles.end(), encoded.begin(), encoded.end());
++    }
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus ModulePrimary::connectExternalDevice(
++        const AudioPort& in_templateIdAndAdditionalData, AudioPort* _aidl_return) {
++    mBitstreamProfiles.clear();
++    RETURN_STATUS_IF_ERROR(
++            Module::connectExternalDevice(in_templateIdAndAdditionalData, _aidl_return));
++    if (mBitstreamProfiles.empty()) return ndk::ScopedAStatus::ok();
++    // Module gave both direct mix ports the sink's profiles. The one for compressed data
++    // is opened with the 16-bit carrier, whose rates are not the sink's PCM rates.
++    const auto& connected = getConnectedDevicePorts();
++    const auto populatedIt = connected.find(_aidl_return->id);
++    if (populatedIt == connected.end()) return ndk::ScopedAStatus::ok();
++    for (auto& port : getConfig().ports) {
++        if (populatedIt->second.count(port.id) > 0 &&
++            hasOutputFlag(port.flags, AudioOutputFlags::IEC958_NONAUDIO)) {
++            port.profiles = mBitstreamProfiles;
++        }
++    }
++    return ndk::ScopedAStatus::ok();
++}
++
++// The framework learns the profiles of a direct mix port by opening it with no format,
++// rate or channels, which it does not retry with the configuration suggested in return
++// (it does for non-direct ports). So the default configuration is applied right away.
++ndk::ScopedAStatus ModulePrimary::setAudioPortConfig(const AudioPortConfig& in_requested,
++                                                     AudioPortConfig* out_suggested,
++                                                     bool* _aidl_return) {
++    RETURN_STATUS_IF_ERROR(
++            Module::setAudioPortConfig(in_requested, out_suggested, _aidl_return));
++    if (*_aidl_return || in_requested.id != 0 || in_requested.format.has_value() ||
++        in_requested.sampleRate.has_value() || in_requested.channelMask.has_value()) {
++        return ndk::ScopedAStatus::ok();
++    }
++    auto& ports = getConfig().ports;
++    const auto portIt = findById<AudioPort>(ports, in_requested.portId);
++    if (portIt == ports.end() || portIt->ext.getTag() != AudioPortExt::Tag::mix ||
++        !hasOutputFlag(portIt->flags, AudioOutputFlags::DIRECT)) {
++        return ndk::ScopedAStatus::ok();
++    }
++    const AudioPortConfig defaultConfig = *out_suggested;
++    return Module::setAudioPortConfig(defaultConfig, out_suggested, _aidl_return);
+ }
+ 
+ }  // namespace aidl::android::hardware::audio::core
+diff --git a/audio/aidl/default/include/core-impl/ModulePrimary.h b/audio/aidl/default/include/core-impl/ModulePrimary.h
+index 1f1d44d..b9ef498 100755
+--- a/audio/aidl/default/include/core-impl/ModulePrimary.h
++++ b/audio/aidl/default/include/core-impl/ModulePrimary.h
+@@ -27,6 +27,13 @@ class ModulePrimary final : public Module {
+ 
+   protected:
+     ndk::ScopedAStatus getTelephony(std::shared_ptr<ITelephony>* _aidl_return) override;
++    ndk::ScopedAStatus connectExternalDevice(
++            const ::aidl::android::media::audio::common::AudioPort& in_templateIdAndAdditionalData,
++            ::aidl::android::media::audio::common::AudioPort* _aidl_return) override;
++    ndk::ScopedAStatus setAudioPortConfig(
++            const ::aidl::android::media::audio::common::AudioPortConfig& in_requested,
++            ::aidl::android::media::audio::common::AudioPortConfig* out_suggested,
++            bool* _aidl_return) override;
+ 
+     ndk::ScopedAStatus createInputStream(
+             StreamContext&& context,
+@@ -47,6 +54,8 @@ class ModulePrimary final : public Module {
+ 
+   private:
+     ChildInterface<ITelephony> mTelephony;
++    // Profiles of the mix port for compressed data, for the HDMI sink being connected.
++    std::vector<::aidl::android::media::audio::common::AudioProfile> mBitstreamProfiles;
+ };
+ 
+ }  // namespace aidl::android::hardware::audio::core
+diff --git a/audio/aidl/default/include/core-impl/StreamPrimary.h b/audio/aidl/default/include/core-impl/StreamPrimary.h
+index 8d5c57d..8e01e3b 100755
+--- a/audio/aidl/default/include/core-impl/StreamPrimary.h
++++ b/audio/aidl/default/include/core-impl/StreamPrimary.h
+@@ -16,6 +16,9 @@
+ 
+ #pragma once
+ 
++#include <atomic>
++#include <memory>
++#include <optional>
+ #include <vector>
+ 
+ #include "StreamAlsa.h"
+@@ -23,10 +26,35 @@
+ 
+ namespace aidl::android::hardware::audio::core {
+ 
++namespace primary::hdmi {
++struct SinkCaps;
++class SubframePacker;
++}  // namespace primary::hdmi
++
++// The volume of a direct PCM stream. The HDMI output has no volume control, so the
++// stream applies it. Set on a Binder thread, read on the worker one.
++struct DirectStreamGain {
++    std::atomic<float> left = 1.0f;
++    std::atomic<float> right = 1.0f;
++};
++
++// Every output stream of the primary module plays to the same PCM, the HDMI output, and
++// it takes one stream at a time. The mixed stream ("primary output") has it, until a
++// direct one - multichannel PCM or a compressed bitstream - starts; then the mixed
++// stream's data is dropped, at the pace it would have played, until the direct stream
++// pauses, goes to standby or closes.
+ class StreamPrimary : public StreamAlsa {
+   public:
+-    StreamPrimary(StreamContext* context, const Metadata& metadata);
++    StreamPrimary(StreamContext* context, const Metadata& metadata,
++                  const std::shared_ptr<DirectStreamGain>& directGain = nullptr);
++    ~StreamPrimary() override;
+ 
++    // What the connected HDMI sink takes, from the ELD the kernel has for it.
++    static primary::hdmi::SinkCaps readHdmiSinkCaps();
++
++    ::android::status_t pause() override;
++    ::android::status_t standby() override;
++    void shutdown() override;
+     ::android::status_t start() override;
+     ::android::status_t transfer(void* buffer, size_t frameCount, size_t* actualFrameCount,
+                                  int32_t* latencyMs) override;
+@@ -35,7 +63,20 @@ class StreamPrimary : public StreamAlsa {
+   protected:
+     std::vector<alsa::DeviceProfile> getDeviceProfiles() override;
+ 
++    // The methods below are called with the lock of the shared PCM held.
++    void openDirect();
++    void releaseDirect();
++    ::android::status_t transferDirect(void* buffer, size_t frameCount, size_t* actualFrameCount,
++                                       int32_t* latencyMs);
++
+     const bool mIsAsynchronous;
++    const bool mIsDirect;
++    const bool mIsBitstream;  // direct, with IEC 61937 data
++    const std::shared_ptr<DirectStreamGain> mDirectGain;
++    float mLastGainLeft = 0.0f, mLastGainRight = 0.0f;
++    std::unique_ptr<primary::hdmi::SubframePacker> mPacker;
++    std::vector<uint32_t> mPacked;
++    int64_t mReopenAfterNs = 0;
+     int64_t mStartTimeNs = 0;
+     long mFramesSinceStart = 0;
+     bool mSkipNextTransfer = false;
+@@ -91,6 +132,9 @@ class StreamOutPrimary final : public StreamOut,
+     ndk::ScopedAStatus setConnectedDevices(
+             const std::vector<::aidl::android::media::audio::common::AudioDevice>& devices)
+             override;
++
++    // Only set for a direct stream.
++    const std::shared_ptr<DirectStreamGain> mDirectGain;
+ };
+ 
+ }  // namespace aidl::android::hardware::audio::core
+diff --git a/audio/aidl/default/primary/HdmiFormats.h b/audio/aidl/default/primary/HdmiFormats.h
+new file mode 100644
+index 0000000..4010eed
+--- /dev/null
++++ b/audio/aidl/default/primary/HdmiFormats.h
+@@ -0,0 +1,225 @@
++/*
++ * Copyright (C) 2023 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++// What an HDMI sink takes (from its ELD) and the sample layouts the HDMI output wants.
++// Plain C++, no Android and no ALSA in it, so that it can be tested on a build machine.
++
++#include <algorithm>
++#include <cstddef>
++#include <cstdint>
++#include <string>
++#include <vector>
++
++namespace aidl::android::hardware::audio::core::primary::hdmi {
++
++// The sink's capabilities. The rate masks are CTA-861 short audio descriptor bits:
++// bit 0 is 32 kHz, then 44.1, 48, 88.2, 96, 176.4 and 192 kHz. A zero mask means
++// that the sink does not take the format.
++struct SinkCaps {
++    bool valid = false;  // an ELD was there; without one only stereo PCM is assumed
++    std::string name;
++    unsigned pcmChannels = 2;  // 2, 6 (5.1) or 8 (7.1)
++    uint8_t pcmRates = 0x06;   // common to every channel count up to pcmChannels
++    uint8_t ac3Rates = 0;
++    uint8_t eac3Rates = 0;
++    bool eac3Joc = false;
++    uint8_t dtsRates = 0;
++
++    bool takesBitstream() const { return ac3Rates != 0 || eac3Rates != 0 || dtsRates != 0; }
++};
++
++inline std::vector<int32_t> ratesFromMask(uint8_t mask) {
++    static constexpr int32_t kRates[] = {32000, 44100, 48000, 88200, 96000, 176400, 192000};
++    std::vector<int32_t> rates;
++    // 48 kHz first: the first rate of a port's first profile is its default one.
++    if (mask & 0x04) rates.push_back(48000);
++    for (size_t i = 0; i < std::size(kRates); ++i) {
++        if ((mask & (1u << i)) && kRates[i] != 48000) rates.push_back(kRates[i]);
++    }
++    return rates;
++}
++
++// The ELD (EDID-like data) as the kernel's drm_edid_to_eld() writes it.
++inline SinkCaps parseEld(const uint8_t* eld, size_t size) {
++    static constexpr size_t kHeader = 20;  // up to the monitor name
++    // CTA-861 speaker allocation: FL/FR, LFE, FC, RL/RR; and RLC/RRC for 7.1.
++    static constexpr uint8_t kSpeakers51 = 0x0f, kSpeakers71 = 0x4f;
++    static constexpr uint8_t kRatesTo48k = 0x07;
++
++    SinkCaps caps;
++    if (size < kHeader || (eld[0] >> 3) == 0) return caps;
++    const size_t nameLength = eld[4] & 0x1f;
++    const size_t sadCount = eld[5] >> 4;
++    if (kHeader + nameLength + sadCount * 3 > size) return caps;
++    caps.valid = true;
++    for (size_t i = 0; i < nameLength; ++i) {
++        const char c = static_cast<char>(eld[kHeader + i]);
++        if (c >= ' ' && c <= '~') caps.name.push_back(c);
++    }
++
++    const uint8_t speakers = eld[7];
++    uint8_t rates51 = 0, rates71 = 0;
++    for (size_t i = 0; i < sadCount; ++i) {
++        const uint8_t* sad = eld + kHeader + nameLength + i * 3;
++        const unsigned channels = (sad[0] & 0x07) + 1;
++        const uint8_t rates = sad[1] & 0x7f;
++        switch ((sad[0] >> 3) & 0x0f) {
++            case 1:  // LPCM
++                if (!(sad[2] & 0x01)) break;  // 16 bits, which every sink should take
++                if (channels >= 6) rates51 |= rates;
++                if (channels >= 8) rates71 |= rates;
++                break;
++            case 2:  // AC-3
++                caps.ac3Rates |= rates & kRatesTo48k;
++                break;
++            case 7:  // DTS
++                caps.dtsRates |= rates & kRatesTo48k;
++                break;
++            case 10:  // E-AC-3: its carrier runs at four times the rate; 128 kHz is no I2S rate
++                caps.eac3Rates |= rates & kRatesTo48k & ~0x01;
++                caps.eac3Joc |= (sad[2] & 0x01) != 0;
++                break;
++        }
++    }
++    // 44.1 and 48 kHz must be there: they are the stereo rates every sink takes, and
++    // one profile lists one set of rates for all its channel masks.
++    if ((speakers & kSpeakers51) == kSpeakers51 && (rates51 & 0x06) == 0x06) {
++        caps.pcmChannels = 6;
++        caps.pcmRates = rates51;
++        if ((speakers & kSpeakers71) == kSpeakers71 && (rates71 & 0x06) == 0x06) {
++            caps.pcmChannels = 8;
++            caps.pcmRates = rates71;
++        }
++    }
++    return caps;
++}
++
++// The rates of the 16-bit stereo carrier that takes the sink's compressed formats
++// (IEC 61937): the stream's own, or four times it for E-AC-3.
++inline uint8_t carrierRates(const SinkCaps& caps) {
++    uint8_t mask = caps.ac3Rates | caps.dtsRates;
++    if (caps.eac3Rates & 0x02) mask |= 0x20;
++    if (caps.eac3Rates & 0x04) mask |= 0x40;
++    return mask;
++}
++
++// Per channel gain from a left and a right one, for Android's channel order.
++inline float channelGain(size_t channel, float left, float right) {
++    switch (channel) {
++        case 2:  // FC
++        case 3:  // LFE
++            return (left + right) / 2;
++        default:
++            return channel % 2 == 0 ? left : right;
++    }
++}
++
++// Android's channel order to HDMI's (CTA-861 allocations 0x0b and 0x13), in place:
++//   Android  FL FR FC  LFE BL BR (SL SR)
++//   HDMI     FL FR LFE FC  RL RR (RLC RRC)
++// In 7.1 HDMI's RL/RR are the side speakers and RLC/RRC the back ones.
++// Applies the gain, going from 'from' to 'to' over the buffer.
++struct StereoGain {
++    float left = 1.0f, right = 1.0f;
++    bool operator==(const StereoGain& o) const { return left == o.left && right == o.right; }
++};
++
++inline void preparePcm16(int16_t* samples, size_t frames, size_t channels, StereoGain from,
++                         StereoGain to) {
++    const bool unity = from == StereoGain{} && to == StereoGain{};
++    for (size_t f = 0; f < frames; ++f, samples += channels) {
++        if (!unity) {
++            const float k = static_cast<float>(f + 1) / static_cast<float>(frames);
++            const float left = from.left + (to.left - from.left) * k;
++            const float right = from.right + (to.right - from.right) * k;
++            for (size_t c = 0; c < channels; ++c) {
++                samples[c] = static_cast<int16_t>(
++                        static_cast<float>(samples[c]) * channelGain(c, left, right));
++            }
++        }
++        if (channels >= 6) std::swap(samples[2], samples[3]);
++        if (channels == 8) {
++            std::swap(samples[4], samples[6]);
++            std::swap(samples[5], samples[7]);
++        }
++    }
++}
++
++// Where the 21 bits of an IEC 60958 sample sit at the top of a 32-bit I2S slot.
++enum class SubframeLayout {
++    BLOCK_FIRST,  // B P C U V, 16 data bits: the controller's order in its AHB DMA mode
++    BLOCK_LAST,   // P C U V, 16 data bits, B
++};
++
++// Turns the 16-bit stereo IEC 61937 carrier into IEC 60958 samples that carry their own
++// channel status, which says "not PCM".
++class SubframePacker {
++  public:
++    SubframePacker(SubframeLayout layout, int sampleRate) : mLayout(layout) {
++        mStatus[0] = 0x06;  // consumer, not linear PCM, no copyright asserted
++        mStatus[3] = rateCode(sampleRate);
++        mStatus[4] = 0x02;  // 16 bits
++    }
++
++    void pack(const int16_t* in, size_t frames, uint32_t* out) {
++        for (size_t f = 0; f < frames; ++f) {
++            for (unsigned channel = 0; channel < 2; ++channel) {
++                *out++ = subframe(static_cast<uint16_t>(*in++), channel);
++            }
++            mFrame = (mFrame + 1) % kBlockFrames;
++        }
++    }
++
++  private:
++    static constexpr unsigned kBlockFrames = 192;
++
++    static uint8_t rateCode(int sampleRate) {
++        switch (sampleRate) {
++            case 32000: return 0x03;
++            case 44100: return 0x00;
++            case 48000: return 0x02;
++            case 88200: return 0x08;
++            case 96000: return 0x0a;
++            case 176400: return 0x0c;
++            case 192000: return 0x0e;
++            default: return 0x01;  // not indicated
++        }
++    }
++
++    uint32_t subframe(uint32_t data, unsigned channel) const {
++        uint32_t c = 0;
++        if (mFrame < sizeof(mStatus) * 8) {
++            uint8_t status = mStatus[mFrame / 8];
++            if (mFrame / 8 == 2) status |= (channel + 1) << 4;  // channel number
++            c = (status >> (mFrame % 8)) & 1;
++        }
++        // Even parity over the data, V, U (both 0), C and P itself.
++        const uint32_t p = __builtin_parity(data) ^ c;
++        const uint32_t b = mFrame == 0 && channel == 0 ? 1 : 0;
++        if (mLayout == SubframeLayout::BLOCK_FIRST) {
++            return b << 31 | p << 30 | c << 29 | data << 11;
++        }
++        return p << 31 | c << 30 | data << 12 | b << 11;
++    }
++
++    const SubframeLayout mLayout;
++    uint8_t mStatus[5] = {};
++    unsigned mFrame = 0;
++};
++
++}  // namespace aidl::android::hardware::audio::core::primary::hdmi
+diff --git a/audio/aidl/default/primary/StreamPrimary.cpp b/audio/aidl/default/primary/StreamPrimary.cpp
+index 04da328..36c0f69 100755
+--- a/audio/aidl/default/primary/StreamPrimary.cpp
++++ b/audio/aidl/default/primary/StreamPrimary.cpp
+@@ -15,6 +15,8 @@
+  */
+ 
+ #include <algorithm>
++#include <cstring>
++#include <mutex>
+ 
+ #define LOG_TAG "AHAL_StreamPrimary"
+ #include <android-base/logging.h>
+@@ -22,43 +24,333 @@
+ #include <audio_utils/clock.h>
+ #include <error/Result.h>
+ #include <error/expected_utils.h>
++#include <sound/asound.h>
+ 
++#include "HdmiFormats.h"
+ #include "PrimaryMixer.h"
+ #include "core-impl/StreamPrimary.h"
+ #include "core-impl/StreamStub.h"
+ 
++using aidl::android::hardware::audio::common::isBitPositionFlagSet;
+ using aidl::android::hardware::audio::common::SinkMetadata;
+ using aidl::android::hardware::audio::common::SourceMetadata;
+ using aidl::android::media::audio::common::AudioDevice;
+ using aidl::android::media::audio::common::AudioDeviceDescription;
+ using aidl::android::media::audio::common::AudioDeviceType;
++using aidl::android::media::audio::common::AudioIoFlags;
+ using aidl::android::media::audio::common::AudioOffloadInfo;
++using aidl::android::media::audio::common::AudioOutputFlags;
+ using aidl::android::media::audio::common::MicrophoneInfo;
+ using android::base::GetBoolProperty;
++using android::base::GetIntProperty;
+ 
+ namespace aidl::android::hardware::audio::core {
+ 
+-StreamPrimary::StreamPrimary(StreamContext* context, const Metadata& metadata)
++namespace {
++
++// How a compressed stream reaches the HDMI controller. 1 (default) and 2: IEC 60958
++// samples in 32-bit slots, B P C U V first or B last; 3: the bare 16-bit carrier.
++// 0 is for ModulePrimary: stereo PCM only.
++constexpr char kSurroundProperty[] = "persist.vendor.edge1.hdmi_surround";
++
++// IEC 60958 channel status, byte 0: the samples are not linear PCM. alsa-lib has it in
++// asoundef.h, which Android does not ship.
++constexpr unsigned char kChannelStatusNonAudio = 1 << 1;
++
++// How long to wait after the PCM could not be opened.
++constexpr int64_t kRetryNs = 500'000'000;
++
++// The one PCM behind all output streams. The lock covers its users' 'mAlsaDeviceProxies'.
++struct SharedPcm {
++    std::mutex lock;
++    std::vector<StreamPrimary*> mixed;
++    const StreamPrimary* direct = nullptr;
++};
++
++SharedPcm& sharedPcm() {
++    static SharedPcm* const pcm = new SharedPcm();
++    return *pcm;
++}
++
++bool hasOutputFlag(const StreamContext& context, AudioOutputFlags flag) {
++    const auto flags = context.getFlags();
++    return flags.getTag() == AudioIoFlags::Tag::output &&
++           isBitPositionFlagSet(flags.get<AudioIoFlags::Tag::output>(), flag);
++}
++
++class HdmiMixer {
++  public:
++    HdmiMixer() : mMixer(mixer_open(primary::PrimaryMixer::kAlsaCard)) {}
++    ~HdmiMixer() {
++        if (mMixer != nullptr) mixer_close(mMixer);
++    }
++
++    std::vector<uint8_t> readEld() {
++        struct mixer_ctl* const ctl = find("ELD");
++        if (ctl == nullptr) return {};
++        std::vector<uint8_t> eld(mixer_ctl_get_num_values(ctl));
++        if (eld.empty() || mixer_ctl_get_array(ctl, eld.data(), eld.size()) != 0) return {};
++        return eld;
++    }
++
++    // Tells the HDMI codec driver whether the next stream is PCM. It looks when the PCM
++    // is opened and configured.
++    bool setNonAudio(bool nonAudio) {
++        struct mixer_ctl* const ctl = find("IEC958 Playback Default");
++        if (ctl == nullptr) return false;
++        struct snd_aes_iec958 iec = {};
++        if (mixer_ctl_get_array(ctl, &iec, 1) != 0) return false;
++        if (((iec.status[0] & kChannelStatusNonAudio) != 0) == nonAudio) return true;
++        if (nonAudio) {
++            iec.status[0] |= kChannelStatusNonAudio;
++        } else {
++            iec.status[0] &= ~kChannelStatusNonAudio;
++        }
++        return mixer_ctl_set_array(ctl, &iec, 1) == 0;
++    }
++
++  private:
++    struct mixer_ctl* find(const char* name) {
++        return mMixer != nullptr ? mixer_get_ctl_by_name(mMixer, name) : nullptr;
++    }
++
++    struct mixer* const mMixer;
++};
++
++}  // namespace
++
++StreamPrimary::StreamPrimary(StreamContext* context, const Metadata& metadata,
++                             const std::shared_ptr<DirectStreamGain>& directGain)
+     : StreamAlsa(context, metadata, 3 /*readWriteRetries*/),
+-      mIsAsynchronous(!!getContext().getAsyncCallback()) {
+-    context->startStreamDataProcessor();
++      mIsAsynchronous(!!getContext().getAsyncCallback()),
++      mIsDirect(!mIsInput && hasOutputFlag(getContext(), AudioOutputFlags::DIRECT)),
++      mIsBitstream(mIsDirect &&
++                   hasOutputFlag(getContext(), AudioOutputFlags::IEC958_NONAUDIO)),
++      mDirectGain(directGain) {
++    // The processor measures the sound dose, which a bitstream does not tell.
++    if (!mIsBitstream) context->startStreamDataProcessor();
++    if (!mIsInput && !mIsDirect) {
++        SharedPcm& shared = sharedPcm();
++        std::lock_guard l(shared.lock);
++        shared.mixed.push_back(this);
++    }
++}
++
++StreamPrimary::~StreamPrimary() {
++    if (mIsInput) return;
++    SharedPcm& shared = sharedPcm();
++    std::lock_guard l(shared.lock);
++    if (mIsDirect) {
++        releaseDirect();
++    } else {
++        shared.mixed.erase(std::remove(shared.mixed.begin(), shared.mixed.end(), this),
++                           shared.mixed.end());
++        mAlsaDeviceProxies.clear();
++    }
++}
++
++// static
++primary::hdmi::SinkCaps StreamPrimary::readHdmiSinkCaps() {
++    SharedPcm& shared = sharedPcm();
++    std::lock_guard l(shared.lock);
++    const bool isOpen = shared.direct != nullptr ||
++                        std::any_of(shared.mixed.begin(), shared.mixed.end(),
++                                    [](const auto* s) { return !s->mAlsaDeviceProxies.empty(); });
++    if (!isOpen) {
++        // The codec driver takes the ELD from the display driver when the PCM is opened;
++        // at the plug event, its other occasion, the EDID may not have been read yet.
++        struct pcm_config config = {};
++        config.channels = 2;
++        config.rate = 48000;
++        config.format = PCM_FORMAT_S16_LE;
++        config.period_size = 1024;
++        config.period_count = 4;
++        if (struct pcm* pcm = pcm_open(primary::PrimaryMixer::kAlsaCard,
++                                       primary::PrimaryMixer::kAlsaDevice, PCM_OUT, &config);
++            pcm != nullptr) {
++            if (!pcm_is_ready(pcm)) {
++                LOG(WARNING) << __func__ << ": could not open the PCM: " << pcm_get_error(pcm);
++            }
++            pcm_close(pcm);
++        }
++    }
++    const std::vector<uint8_t> eld = HdmiMixer().readEld();
++    return primary::hdmi::parseEld(eld.data(), eld.size());
++}
++
++::android::status_t StreamPrimary::pause() {
++    if (mIsDirect) {
++        // Let the mixed stream play meanwhile: a paused film must not mute the menus.
++        std::lock_guard l(sharedPcm().lock);
++        releaseDirect();
++    }
++    return StreamAlsa::pause();
++}
++
++::android::status_t StreamPrimary::standby() {
++    if (mIsInput) return StreamAlsa::standby();
++    std::lock_guard l(sharedPcm().lock);
++    if (mIsDirect) releaseDirect();
++    return StreamAlsa::standby();
++}
++
++void StreamPrimary::shutdown() {
++    if (mIsInput) {
++        StreamAlsa::shutdown();
++        return;
++    }
++    std::lock_guard l(sharedPcm().lock);
++    if (mIsDirect) releaseDirect();
++    StreamAlsa::shutdown();
+ }
+ 
+ ::android::status_t StreamPrimary::start() {
+-    RETURN_STATUS_IF_ERROR(StreamAlsa::start());
++    if (mIsInput) {
++        RETURN_STATUS_IF_ERROR(StreamAlsa::start());
++    } else {
++        SharedPcm& shared = sharedPcm();
++        std::lock_guard l(shared.lock);
++        if (mIsDirect) {
++            // Not an error if it fails: 'transfer' tries again, and the client's
++            // playback goes on without sound rather than stopping.
++            openDirect();
++        } else if (shared.direct == nullptr) {
++            RETURN_STATUS_IF_ERROR(StreamAlsa::start());
++        }
++    }
+     mStartTimeNs = ::android::uptimeNanos();
+     mFramesSinceStart = 0;
+     mSkipNextTransfer = false;
+     return ::android::OK;
+ }
+ 
++void StreamPrimary::openDirect() {
++    if (!mAlsaDeviceProxies.empty()) return;
++    SharedPcm& shared = sharedPcm();
++    if (shared.direct != nullptr && shared.direct != this) {
++        LOG(WARNING) << __func__ << ": another direct stream is playing";
++        mReopenAfterNs = ::android::uptimeNanos() + kRetryNs;
++        return;
++    }
++    shared.direct = this;
++    for (StreamPrimary* stream : shared.mixed) stream->mAlsaDeviceProxies.clear();
++
++    struct pcm_config config = {};
++    config.channels = alsa::getChannelCountFromChannelMask(getContext().getChannelLayout(),
++                                                           false /*isInput*/);
++    config.rate = mSampleRate;
++    config.format = PCM_FORMAT_S16_LE;
++    mPacker.reset();
++    if (mIsBitstream) {
++        if (const int mode = GetIntProperty(kSurroundProperty, 1); mode != 3) {
++            config.format = PCM_FORMAT_S32_LE;
++            mPacker = std::make_unique<primary::hdmi::SubframePacker>(
++                    mode == 2 ? primary::hdmi::SubframeLayout::BLOCK_LAST
++                              : primary::hdmi::SubframeLayout::BLOCK_FIRST,
++                    mSampleRate);
++        }
++    }
++    if (!HdmiMixer().setNonAudio(mIsBitstream) && mIsBitstream) {
++        // Played as PCM a bitstream is noise at full volume.
++        LOG(ERROR) << __func__ << ": could not announce a bitstream to the HDMI driver";
++        mReopenAfterNs = ::android::uptimeNanos() + kRetryNs;
++        return;
++    }
++    auto proxy = alsa::openProxyForAttachedDevice(getDeviceProfiles()[0], &config,
++                                                  mBufferSizeFrames);
++    if (proxy.get() == nullptr) {
++        LOG(ERROR) << __func__ << ": no HDMI output for " << config.channels << " channels, "
++                   << config.rate << " Hz, bitstream? " << mIsBitstream;
++        mReopenAfterNs = ::android::uptimeNanos() + kRetryNs;
++        return;
++    }
++    LOG(INFO) << __func__ << ": HDMI plays " << (mIsBitstream ? "a bitstream" : "PCM") << ", "
++              << config.channels << " channels, " << config.rate << " Hz, format "
++              << config.format;
++    mAlsaDeviceProxies.push_back(std::move(proxy));
++}
++
++void StreamPrimary::releaseDirect() {
++    SharedPcm& shared = sharedPcm();
++    mAlsaDeviceProxies.clear();
++    if (shared.direct != this) return;
++    if (mIsBitstream) HdmiMixer().setNonAudio(false);
++    shared.direct = nullptr;
++    mReopenAfterNs = 0;
++}
++
++::android::status_t StreamPrimary::transferDirect(void* buffer, size_t frameCount,
++                                                  size_t* actualFrameCount, int32_t* latencyMs) {
++    *actualFrameCount = frameCount;
++    if (frameCount == 0) return ::android::OK;
++    if (mAlsaDeviceProxies.empty() && ::android::uptimeNanos() >= mReopenAfterNs) openDirect();
++    if (mAlsaDeviceProxies.empty()) return ::android::NO_INIT;
++
++    const primary::hdmi::StereoGain gain{.left = mDirectGain ? mDirectGain->left.load() : 1.0f,
++                                         .right = mDirectGain ? mDirectGain->right.load() : 1.0f};
++    const void* data = buffer;
++    size_t bytes = frameCount * mFrameSizeBytes;
++    if (mIsBitstream) {
++        // The sink decodes it, so the only volume there is, is none.
++        if (gain.left == 0.0f && gain.right == 0.0f) memset(buffer, 0, bytes);
++        if (mPacker) {
++            mPacked.resize(frameCount * 2);
++            mPacker->pack(static_cast<const int16_t*>(buffer), frameCount, mPacked.data());
++            data = mPacked.data();
++            bytes = mPacked.size() * sizeof(mPacked[0]);
++        }
++    } else {
++        primary::hdmi::preparePcm16(static_cast<int16_t*>(buffer), frameCount,
++                                    mFrameSizeBytes / sizeof(int16_t),
++                                    {.left = mLastGainLeft, .right = mLastGainRight}, gain);
++        mLastGainLeft = gain.left;
++        mLastGainRight = gain.right;
++    }
++    alsa_device_proxy* const proxy = mAlsaDeviceProxies[0].get();
++    if (int err = proxy_write_with_retries(proxy, data, bytes, mReadWriteRetries); err != 0) {
++        LOG(ERROR) << __func__ << ": write failed: " << err << ", reopening the PCM";
++        mAlsaDeviceProxies.clear();
++        return ::android::NO_INIT;
++    }
++    *latencyMs = proxy_get_latency(proxy);
++    return ::android::OK;
++}
++
+ ::android::status_t StreamPrimary::transfer(void* buffer, size_t frameCount,
+                                             size_t* actualFrameCount, int32_t* latencyMs) {
++    if (mIsDirect) {
++        ::android::status_t status;
++        {
++            std::lock_guard l(sharedPcm().lock);
++            status = transferDirect(buffer, frameCount, actualFrameCount, latencyMs);
++        }
++        // The PCM sets the pace; without one, keep it.
++        if (status != ::android::OK) usleep(frameCount * MICROS_PER_SECOND / mSampleRate);
++        return ::android::OK;
++    }
+     // This is a workaround for the emulator implementation which has a host-side buffer
+     // and is not being able to achieve real-time behavior similar to ADSPs (b/302587331).
+     if (!mSkipNextTransfer) {
+-        RETURN_STATUS_IF_ERROR(
+-                StreamAlsa::transfer(buffer, frameCount, actualFrameCount, latencyMs));
++        if (mIsInput) {
++            RETURN_STATUS_IF_ERROR(
++                    StreamAlsa::transfer(buffer, frameCount, actualFrameCount, latencyMs));
++        } else {
++            SharedPcm& shared = sharedPcm();
++            std::lock_guard l(shared.lock);
++            if (mAlsaDeviceProxies.empty() && shared.direct == nullptr &&
++                ::android::uptimeNanos() >= mReopenAfterNs) {
++                // A direct stream had the PCM and is done with it.
++                if (StreamAlsa::start() != ::android::OK) {
++                    mReopenAfterNs = ::android::uptimeNanos() + kRetryNs;
++                }
++            }
++            if (!mAlsaDeviceProxies.empty()) {
++                RETURN_STATUS_IF_ERROR(
++                        StreamAlsa::transfer(buffer, frameCount, actualFrameCount, latencyMs));
++            } else {
++                *actualFrameCount = frameCount;
++            }
++        }
+     } else {
+         LOG(DEBUG) << __func__ << ": skipping transfer (" << frameCount << " frames)";
+         *actualFrameCount = frameCount;
+@@ -87,9 +379,21 @@ StreamPrimary::StreamPrimary(StreamContext* context, const Metadata& metadata)
+     return ::android::OK;
+ }
+ 
+-::android::status_t StreamPrimary::refinePosition(StreamDescriptor::Position*) {
++::android::status_t StreamPrimary::refinePosition(StreamDescriptor::Position* position) {
+     // Since not all data is actually sent to the HAL, use the position maintained by Stream class
+     // which accounts for all frames passed from / to the client.
++    if (!mIsDirect) return ::android::OK;
++    // A direct stream's data all goes to the PCM, and players time the picture by it:
++    // take off what is still in the PCM's buffer.
++    std::lock_guard l(sharedPcm().lock);
++    if (mAlsaDeviceProxies.empty()) return ::android::OK;
++    alsa::resetTransferredFrames(mAlsaDeviceProxies[0], position->frames);
++    uint64_t frames;
++    struct timespec timestamp;
++    if (proxy_get_presentation_position(mAlsaDeviceProxies[0].get(), &frames, &timestamp) == 0) {
++        position->frames = static_cast<int64_t>(frames);
++        position->timeNs = audio_utils_ns_from_timespec(&timestamp);
++    }
+     return ::android::OK;
+ }
+ 
+@@ -184,7 +488,10 @@ StreamOutPrimary::StreamOutPrimary(StreamContext&& context, const SourceMetadata
+                                    const std::optional<AudioOffloadInfo>& offloadInfo)
+     : StreamOut(std::move(context), offloadInfo),
+       StreamSwitcher(&mContextInstance, sourceMetadata),
+-      StreamOutHwVolumeHelper(&mContextInstance) {}
++      StreamOutHwVolumeHelper(&mContextInstance),
++      mDirectGain(hasOutputFlag(mContextInstance, AudioOutputFlags::DIRECT)
++                          ? std::make_shared<DirectStreamGain>()
++                          : nullptr) {}
+ 
+ bool StreamOutPrimary::useStubStream(const AudioDevice& device) {
+     static const bool kSimulateOutput =
+@@ -226,13 +533,14 @@ std::unique_ptr<StreamCommonInterfaceEx> StreamOutPrimary::createNewStream(
+                 new InnerStreamWrapper<StreamStub>(context, metadata));
+     }
+     return std::unique_ptr<StreamCommonInterfaceEx>(
+-            new InnerStreamWrapper<StreamPrimary>(context, metadata));
++            new InnerStreamWrapper<StreamPrimary>(context, metadata, mDirectGain));
+ }
+ 
+ ndk::ScopedAStatus StreamOutPrimary::getHwVolume(std::vector<float>* _aidl_return) {
+     if (isStubStream()) {
+         return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+     }
++    if (mDirectGain) return getHwVolumeImpl(_aidl_return);
+     RETURN_STATUS_IF_ERROR(primary::PrimaryMixer::getInstance().getVolumes(_aidl_return));
+     _aidl_return->resize(mChannelCount);
+     RETURN_STATUS_IF_ERROR(setHwVolumeImpl(*_aidl_return));
+@@ -240,6 +548,22 @@ ndk::ScopedAStatus StreamOutPrimary::getHwVolume(std::vector<float>* _aidl_retur
+ }
+ 
+ ndk::ScopedAStatus StreamOutPrimary::setHwVolume(const std::vector<float>& in_channelVolumes) {
++    if (mDirectGain) {
++        // The framework always gives a left and a right volume, whatever the channel count.
++        const size_t count = in_channelVolumes.size();
++        std::vector<float> volumes = in_channelVolumes;
++        if (count == 2 && mChannelCount > 2) {
++            volumes.resize(mChannelCount);
++            for (size_t i = 0; i < mChannelCount; ++i) {
++                volumes[i] = primary::hdmi::channelGain(i, in_channelVolumes[0],
++                                                        in_channelVolumes[1]);
++            }
++        }
++        RETURN_STATUS_IF_ERROR(setHwVolumeImpl(volumes));
++        mDirectGain->left = volumes.front();
++        mDirectGain->right = volumes.size() > 1 ? volumes[1] : volumes.front();
++        return ndk::ScopedAStatus::ok();
++    }
+     if (isStubStream()) {
+         LOG(DEBUG) << __func__ << ": volumes " << ::android::internal::ToString(in_channelVolumes);
+         return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);

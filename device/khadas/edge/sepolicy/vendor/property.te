@@ -6,3 +6,8 @@
 # copying threads. Set by the bootwatch from edge1-options.txt (video_hw,
 # video_nv12, video_threads, video_copy_threads) or a root shell; read by mediacodec.
 vendor_internal_prop(vendor_edge1_hwdec_prop)
+
+# persist.vendor.edge1.hdmi_surround: 0 keeps HDMI sound stereo, 1..3 choose how a
+# Dolby/DTS bitstream goes out. Set by the bootwatch from edge1-options.txt
+# (hdmi_surround), read by the audio HAL (patches/hardware/interfaces/0002).
+vendor_internal_prop(vendor_edge1_audio_prop)
