@@ -50,8 +50,18 @@
     given here, and lets one stream play to Speaker and HDMI Out together, which the
     policy asks for sonification. As HDMI, the output gets what Android gives a TV
     box's HDMI: ACTION_HDMI_AUDIO_PLUG for players, the surround settings, its own
-    volume. Profiles are static, PCM stereo, as the mix port: EDID-driven
-    multichannel and IEC61937 passthrough are the next steps (docs/HANDOFF.md).
+    volume.
+
+  "HDMI Out" has no profiles here: patches/hardware/interfaces/0002 fills them in from
+  the sink's EDID when it connects, and Module gives them to the two mix ports that
+  have none either:
+  - "hdmi direct": 5.1 and 7.1 PCM. It also lists the compressed formats the sink
+    decodes, which is how applications learn of them.
+  - "hdmi bitstream": what AudioFlinger opens for those, with the data wrapped as
+    IEC 61937. After "hdmi direct" on purpose: the policy takes the first direct
+    profile that fits, and PCM must not end up on this one, which plays it as Dolby.
+  Both play instead of "primary output", not with it: the HDMI output takes one stream.
+  "primary output" is PCM stereo whatever the sink, so stereo never depends on the EDID.
   If HDMI Out is never connected (persist.sys.edge1.hdmi_audio=0, or the patch not
   applied), everything plays to "Speaker" as up to card 28.
 -->
@@ -69,6 +79,9 @@
                              samplingRates="44100 48000"
                              channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
                 </mixPort>
+                <mixPort name="hdmi direct" role="source" flags="AUDIO_OUTPUT_FLAG_DIRECT"/>
+                <mixPort name="hdmi bitstream" role="source"
+                         flags="AUDIO_OUTPUT_FLAG_DIRECT AUDIO_OUTPUT_FLAG_IEC958_NONAUDIO"/>
             </mixPorts>
             <devicePorts>
                 <devicePort tagName="Speaker" type="AUDIO_DEVICE_OUT_SPEAKER" role="sink">
@@ -76,15 +89,12 @@
                              samplingRates="44100 48000"
                              channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
                 </devicePort>
-                <devicePort tagName="HDMI Out" type="AUDIO_DEVICE_OUT_HDMI" role="sink">
-                    <profile format="AUDIO_FORMAT_PCM_16_BIT"
-                             samplingRates="44100 48000"
-                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
-                </devicePort>
+                <devicePort tagName="HDMI Out" type="AUDIO_DEVICE_OUT_HDMI" role="sink"/>
             </devicePorts>
             <routes>
                 <route type="mix" sink="Speaker" sources="primary output"/>
-                <route type="mix" sink="HDMI Out" sources="primary output"/>
+                <route type="mix" sink="HDMI Out"
+                       sources="primary output,hdmi direct,hdmi bitstream"/>
             </routes>
         </module>
         <module name="r_submix" halVersion="2.0">

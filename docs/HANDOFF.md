@@ -307,9 +307,10 @@ not reachable from it.
   a `zero copy: ...; copying frames from now on` warning names why it fell back.
   Risks to watch: a new GraphicBuffer import per frame in SurfaceFlinger (attach
   rather than a fixed slot), an old frame flashing if the hold (4 frames,
-  `persist.vendor.edge1.hwdec_zerocopy_hold`) is too short, and SELinux once
-  enforcing (mediacodec's dmabuf fds used by surfaceflinger/the app - permissive
-  today). `video_zerocopy=0` in edge1-options.txt is the copy as before.
+  `persist.vendor.edge1.hwdec_zerocopy_hold`) is too short, and SELinux under
+  enforcing (mediacodec.te lets the composer use mediacodec's fds and it and
+  SurfaceFlinger map the metadata memfd; checked with check-sepolicy, not on a
+  board). `video_zerocopy=0` in edge1-options.txt is the copy as before.
   On a 1080p TV, 1080p60 plays at 60.
 * On a 4K TV the big VOP offers 3840x2160 modes, and Android picks the
   TV's preferred mode - the UI rendered at 4K by a Mali T860. Now capped: `ui=` in
@@ -407,9 +408,24 @@ not reachable from it.
   no `AHAL_` errors); SoundActivity's test tone plays; the volume still changes - if
   `dumpsys audio` shows HDMI with full volume behavior, AudioService took the mock CEC
   HAL for a TV that sets the loudness (playback device, `ro.hdmi.device_type=4`), and
-  then the TV's remote is the volume. Next: profiles from the PCM/ELD (multichannel),
-  IEC61937 passthrough (AC3/E-AC3 to an AVR), and following the plug (dw-hdmi has no
-  extcon, so a DRM hotplug watcher).
+  then the TV's remote is the volume. Card 30 confirmed all of this on the board.
+* HDMI surround (card 32, **not run on a board**): 5.1/7.1 PCM and Dolby/DTS passthrough,
+  by what the sink's EDID says. patches/hardware/interfaces/0002 (the audio HAL: profiles
+  from the ELD, direct streams, one HDMI PCM shared between them and the mixer), kernel
+  patch 0012 (dw-hdmi marks a stream as not PCM; hdmi-codec does not hold it to the PCM
+  rates), the "hdmi direct" and "hdmi bitstream" mix ports in
+  audio_policy_configuration.xml. `hdmi_surround=` in edge1-options.txt: 0 stereo only
+  (the way back), 1 the default, 2 and 3 other sample layouts for Dolby/DTS - where the
+  RK3399's controller wants the block start flag of the 21-bit sample is a guess (1: as
+  in its AHB DMA mode), so a receiver that stays silent on 1 is worth trying on 2 and 3.
+  Checks: edge1-logcheck's "HDMI audio" prints the sink line and the last surround
+  playback; `audio.txt` has the raw EDID; stereo and the menus' sounds as before; a film
+  with AC-3 lights the receiver's Dolby lamp; 5.1 PCM has voices in the centre speaker
+  (FC/LFE are swapped for HDMI) and follows the volume keys; the menus sound again after
+  a pause or the end of the film.
+  Limits: while a surround stream plays nothing else is heard; the EDID is read once, at
+  boot, so a changed TV or receiver needs a reboot (dw-hdmi has no extcon; a DRM hotplug
+  watcher would do it); no TrueHD or DTS-HD MA (they need 8 channels at 192 kHz, HBR).
 * system_server's `LowMemDetector` PSI trigger fails with EINVAL (unprivileged
   triggers need a 2s-multiple window on 6.x); `libprocessgroup` AddTidToCgroup EACCES
   on `foreground`; idmap2 fails one auto-generated RRO. None fatal so far.

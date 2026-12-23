@@ -64,6 +64,9 @@ hdmi = src("apps", "Edge1Tools", "src", "org", "edge1", "tools", "HdmiAudio.java
 expect('TAG = "Edge1HdmiAudio"' in hdmi, "HdmiAudio's log tag changed")
 expect('"connecting" : "disconnecting") + " HDMI Out' in hdmi, "HdmiAudio's connect message changed")
 expect('"HDMI Out " + (have ? "connected" : "not connected")' in hdmi, "HdmiAudio's as-wanted message changed")
+audio_patch = src("patches", "hardware", "interfaces", "0002-audio-HDMI-surround-PCM-and-bitstreams.patch")
+expect('": HDMI sink \\"" <<' in audio_patch and '"missing"' in audio_patch, "the audio HAL's sink message changed")
+expect('": HDMI plays "' in audio_patch, "the audio HAL's surround message changed")
 hud = src("apps", "Edge1Tools", "src", "org", "edge1", "tools", "HudService.java")
 expect(f'setTitle("{logcheck.OVERLAY_TITLE}")' in hud, "the overlay's window title changed")
 perf_patch = [p for p in os.listdir(os.path.join(DEV, "patches", "external", "ffmpeg_codec2"))
@@ -199,6 +202,12 @@ def card(base, good):
                   "(3840x2160, pitch 3840, chroma at 8294400, held 4 frames)") if good else
                lc("W", "C2FFMPEGVideoDecodeComponent",
                   "zero copy: gralloc refused the handle; copying frames from now on"))
+    logcat += lc("I", "AHAL_ModulePrimary", 'populateConnectedDevicePort: HDMI sink "SAMSUNG", ELD '
+                 + ("read: PCM 2 channels; AC3 1, E-AC3 0, Atmos 0, DTS 0" if good else
+                    "missing: PCM 2 channels; AC3 0, E-AC3 0, Atmos 0, DTS 0"))
+    if good:
+        logcat += lc("I", "AHAL_StreamPrimary",
+                     "openDirect: HDMI plays a bitstream, 2 channels, 48000 Hz, format 7")
     logcat += (lc("I", "edge1-hdmi", "/dev/cec0: dw_hdmi (dw_hdmi), 4 logical addresses, physical address 1.0.0.0")
                + lc("I", "edge1-hdmi", "logical address 4") if good else
                lc("E", "edge1-hdmi", "/dev/cec0: No such file or directory")

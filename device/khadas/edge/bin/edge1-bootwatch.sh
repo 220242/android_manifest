@@ -143,6 +143,10 @@ snapshot() {
       for f in /proc/asound/card*/pcm*p/sub0/hw_params /proc/asound/card*/pcm*p/sub0/status; do
           echo "$f:"; cat "$f"
       done; echo
+      # The EDID: which sound formats the TV or receiver says it takes.
+      for f in /sys/class/drm/card*-HDMI-A-*/edid; do
+          echo "$f:"; od -An -v -tx1 "$f"
+      done; echo
       timeout 20 dumpsys audio | head -n 600; echo
       timeout 20 dumpsys media.audio_flinger | head -n 300; } > "$s/audio.txt" 2>&1
     # Power: what the USB-C ports negotiated (kernel patch 0005, pd= in
@@ -351,6 +355,8 @@ alive() {
 #                      the FFmpeg Codec2 decoder's properties
 #   hdmi_audio         0: sound stays on the audio HAL's "Speaker" (Edge1 Tools
 #                      does not connect "HDMI Out"; audio_policy_configuration.xml)
+#   hdmi_surround      0: stereo only; 1..3: how Dolby/DTS goes out (the audio HAL,
+#                      patches/hardware/interfaces/0002)
 #   pd, vop, ui, cec   boot.scr's (USB PD, the VOP on HDMI, the menus' size,
 #                      HDMI-CEC): recorded here only
 #   pcie, system, install   boot.scr's too: the M.2 slot, Android on the NVMe,
@@ -359,7 +365,7 @@ alive() {
 # switched on (build/build-bootfs.sh has the file and the reasons).
 apply_options() {
     local f="$OPTS" key val applied="" bom big="" little="" gpu="" readahead="" wdelay="" q
-    local vhw="" vnv12="" vthreads="" vcopy="" vzero="" hdmia=""
+    local vhw="" vnv12="" vthreads="" vcopy="" vzero="" hdmia="" hdmis=""
     [ -f "$f" ] || return
     # The file is edited in Notepad: it may come back with a UTF-8 BOM ahead of the
     # first line, CRLF endings, tabs, or a "# note" after a value.
@@ -388,6 +394,7 @@ apply_options() {
             video_copy_threads) vcopy=$val ;;
             video_zerocopy) vzero=$val ;;
             hdmi_audio) hdmia=$val ;;
+            hdmi_surround) hdmis=$val ;;
             *) log "options: unknown key $key" ;;
         esac
     done < "$f"
@@ -428,18 +435,21 @@ apply_options() {
     case "$vcopy" in ''|1|2|3|4) ;; *) log "options: video_copy_threads=$vcopy is outside 1..4, ignored"; vcopy= ;; esac
     case "$vzero" in ''|0|1) ;; *) log "options: video_zerocopy=$vzero is not 0 or 1, ignored"; vzero= ;; esac
     case "$hdmia" in ''|0|1) ;; *) log "options: hdmi_audio=$hdmia is not 0 or 1, ignored"; hdmia= ;; esac
+    case "$hdmis" in ''|0|1|2|3) ;; *) log "options: hdmi_surround=$hdmis is outside 0..3, ignored"; hdmis= ;; esac
     setprop_changed persist.vendor.edge1.hwdec "${vhw:-1}"
     setprop_changed persist.vendor.edge1.hwdec_nv12 "${vnv12:-1}"
     setprop_changed persist.vendor.edge1.hwdec_threads "${vthreads:-2}"
     setprop_changed persist.vendor.edge1.hwdec_copy_threads "${vcopy:-2}"
     setprop_changed persist.vendor.edge1.hwdec_zerocopy "${vzero:-1}"
     setprop_changed persist.sys.edge1.hdmi_audio "${hdmia:-1}"
+    setprop_changed persist.vendor.edge1.hdmi_surround "${hdmis:-1}"
     [ -n "$vhw" ] && applied="$applied video_hw=$vhw"
     [ -n "$vnv12" ] && applied="$applied video_nv12=$vnv12"
     [ -n "$vthreads" ] && applied="$applied video_threads=$vthreads"
     [ -n "$vcopy" ] && applied="$applied video_copy_threads=$vcopy"
     [ -n "$vzero" ] && applied="$applied video_zerocopy=$vzero"
     [ -n "$hdmia" ] && applied="$applied hdmi_audio=$hdmia"
+    [ -n "$hdmis" ] && applied="$applied hdmi_surround=$hdmis"
     if [ -z "$ZRAM_PCT" ]; then :
     elif [ "$ZRAM_PCT" -le 75 ]; then
         applied="$applied zram=$ZRAM_PCT"
