@@ -54,6 +54,8 @@ expect('log "ui: androidboot.edge1.ui=' in bootwatch and "menus drawn within" in
 expect('log "thermal$line"' in bootwatch, "bootwatch's thermal line moved")
 expect('echo "rng_current: ' in bootwatch and 'echo "hw_random bytes:"' in bootwatch,
        "bootwatch's misc.txt has no rng_current / hw_random bytes")
+expect('echo "memcpy: $best MB/s' in bootwatch and "grep -E 'dpll|ddr'" in bootwatch,
+       "bootwatch's misc.txt has no memcpy line / DDR clock")
 expect('decoder interrupts $(( (b - a) / 2 ))/s' in bootwatch, "playing-N.txt's decode rate line moved")
 expect('"$s/packages.txt"' in bootwatch and "signatures=" in bootwatch, "packages.txt moved")
 for snap in ("120s", "completed", "timeout"):
@@ -62,6 +64,9 @@ hdmi = src("apps", "Edge1Tools", "src", "org", "edge1", "tools", "HdmiAudio.java
 expect('TAG = "Edge1HdmiAudio"' in hdmi, "HdmiAudio's log tag changed")
 expect('"connecting" : "disconnecting") + " HDMI Out' in hdmi, "HdmiAudio's connect message changed")
 expect('"HDMI Out " + (have ? "connected" : "not connected")' in hdmi, "HdmiAudio's as-wanted message changed")
+audio_patch = src("patches", "hardware", "interfaces", "0002-audio-HDMI-surround-PCM-and-bitstreams.patch")
+expect('": HDMI sink \\"" <<' in audio_patch and '"missing"' in audio_patch, "the audio HAL's sink message changed")
+expect('": HDMI plays "' in audio_patch, "the audio HAL's surround message changed")
 hud = src("apps", "Edge1Tools", "src", "org", "edge1", "tools", "HudService.java")
 expect(f'setTitle("{logcheck.OVERLAY_TITLE}")' in hud, "the overlay's window title changed")
 perf_patch = [p for p in os.listdir(os.path.join(DEV, "patches", "external", "ffmpeg_codec2"))
@@ -187,6 +192,12 @@ def card(base, good):
                    "perf: 3840x2160 vp9, 30.0 fps: decode 4.5, fetch 12.0, map 0.3, copy 9.1 ms/frame (max 13.0 ms)")
               + lc("I", "C2FFMPEGVideoDecodeComponent",
                    "perf: 3840x2160 vp9, 59.0 fps: decode 5.0, fetch 2.0, map 0.3, copy 8.0 ms/frame (max 12.0 ms)"))
+    logcat += lc("I", "AHAL_ModulePrimary", 'populateConnectedDevicePort: HDMI sink "SAMSUNG", ELD '
+                 + ("read: PCM 2 channels; AC3 1, E-AC3 0, Atmos 0, DTS 0" if good else
+                    "missing: PCM 2 channels; AC3 0, E-AC3 0, Atmos 0, DTS 0"))
+    if good:
+        logcat += lc("I", "AHAL_StreamPrimary",
+                     "openDirect: HDMI plays a bitstream, 2 channels, 48000 Hz, format 7")
     logcat += (lc("I", "edge1-hdmi", "/dev/cec0: dw_hdmi (dw_hdmi), 4 logical addresses, physical address 1.0.0.0")
                + lc("I", "edge1-hdmi", "logical address 4") if good else
                lc("E", "edge1-hdmi", "/dev/cec0: No such file or directory")
@@ -206,7 +217,9 @@ def card(base, good):
     write(os.path.join(b2, "logcat.txt"), logcat)
     snap = os.path.join(b2, "completed")
     write(os.path.join(snap, "misc.txt"), "Permissive\n\nrng_current: "
-          + ("rockchip-rng\nhw_random bytes:\n0000000 1a2b 3c4d 9f00 77e1 0c3d aa51 6b20 e3d4\n0000100\n" if good
+          + ("rockchip-rng\nhw_random bytes:\n0000000 1a2b 3c4d 9f00 77e1 0c3d aa51 6b20 e3d4\n0000100\n\n"
+              "    pll_dpll                         1       1        0        800000000   0     0  50000  Y  deviceless\n"
+              "memcpy: 1830 MB/s (64MiB tmpfs to a 4MiB buffer, best of 3)\n" if good
              else "none\nhw_random bytes:\n0000000 0000 0000 0000 0000 0000 0000 0000 0000\n0000100\n"))
     write(os.path.join(snap, "audio.txt"), AUDIO_GOOD if good else AUDIO_BAD)
     write(os.path.join(snap, "packages.txt"), PKG_GOOD if good else PKG_BAD)
@@ -244,6 +257,8 @@ try:
                  "Bluetooth remotes", "video playing-1.txt", "overlay alpha", "thermal", "crashes",
                  "signatures", "install"):
         expect(st.get(name) == "OK", f"good card: {name} is {st.get(name)}, want OK\n{out}")
+    expect(st.get("memory") == "OK" and "pll_dpll 800 MHz; memcpy 1830 MB/s" in out,
+           f"good card: memory line\n{out}")
     expect("perf 3840x2160 vp9: 2 lines, fps 30-59" in out, f"good card: perf summary missing\n{out}")
 
     bad = card(os.path.join(tmp, "bad"), False)

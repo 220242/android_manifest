@@ -398,6 +398,16 @@ pd=12
 # звука. Только если с HDMI звука нет, а раньше был.
 #hdmi_audio=0
 #
+# hdmi_surround - объёмный звук по HDMI (с карты 32). Стандартно (1) плата
+# спрашивает у телевизора или ресивера, что он умеет, и отдаёт ему звук 5.1/7.1,
+# Dolby и DTS без изменений; если он этого не умеет - обычное стерео.
+# 0 - всегда стерео, как до карты 32.
+# 2, 3 - другие способы передать Dolby/DTS: пробуйте, если с ними тишина или
+# шум, а 5.1 без Dolby/DTS и стерео играют. Пока звучит фильм с объёмным
+# звуком, звуки меню не слышны. Применяется при загрузке; сменили телевизор или
+# ресивер - перезагрузите плату.
+#hdmi_surround=0
+#
 # cec=0 - Android не говорит с телевизором по HDMI-CEC, как до карты 30.
 # Стандартно (с карты 30) он видит телевизор по CEC: пульт телевизора
 # управляет Android, при включении Android телевизор переключается на него,
@@ -506,7 +516,8 @@ for none), "vop" the display controller on HDMI (big; lit is the old one) and
 "ui" the size the menus are drawn at (1080, scaled up on a 4K TV; native for the
 TV's own mode), all applied by boot.scr; zram, sd_readahead_kb and sd_write_delay_s tune memory and
 the card's writes; video_hw, video_nv12, video_threads and video_copy_threads set
-the video decoder; hdmi_audio=0 keeps the sound on the audio HAL's "Speaker". It says what each line does, in Russian. Edge1 Tools
+the video decoder; hdmi_audio=0 keeps the sound on the audio HAL's "Speaker"; hdmi_surround=0
+keeps HDMI sound stereo (2 and 3 are other ways to send Dolby and DTS). It says what each line does, in Russian. Edge1 Tools
 on the box changes the clock and logs lines.
 
 Do not edit the other files on a PC; rebuild the image instead.

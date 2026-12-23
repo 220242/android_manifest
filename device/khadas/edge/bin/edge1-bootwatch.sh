@@ -114,7 +114,11 @@ snapshot() {
       # bytes of it - all zeros or one repeated word is a TRNG that never ran, and
       # a read that times out one that never finished. build/edge1-logcheck.py.
       echo "rng_current: $(cat /sys/class/misc/hw_random/rng_current 2>&1)"
-      echo "hw_random bytes:"; timeout 5 head -c 64 /dev/hw_random | od -x; } > "$s/misc.txt" 2>&1
+      echo "hw_random bytes:"; timeout 5 head -c 64 /dev/hw_random | od -x; echo
+      # Memory (card 30: a 4K frame copies at ~0.75 GB/s, one thread or two). The
+      # DDR clock as the bootloader left it (no DMC devfreq in this kernel), and a
+      # memcpy-sized read: 64MiB out of tmpfs into a 4MiB buffer, the best of three.
+      grep -E 'dpll|ddr' /sys/kernel/debug/clk/clk_summary; membw; } > "$s/misc.txt" 2>&1
     timeout 20 dumpsys -l > "$s/services.txt" 2>&1
     timeout 20 dumpsys SurfaceFlinger > "$s/surfaceflinger.txt" 2>&1
     # Wi-Fi and Bluetooth: interfaces, rfkill switches, and what the framework
@@ -138,6 +142,10 @@ snapshot() {
     { cat /proc/asound/cards /proc/asound/pcm; echo
       for f in /proc/asound/card*/pcm*p/sub0/hw_params /proc/asound/card*/pcm*p/sub0/status; do
           echo "$f:"; cat "$f"
+      done; echo
+      # The EDID: which sound formats the TV or receiver says it takes.
+      for f in /sys/class/drm/card*-HDMI-A-*/edid; do
+          echo "$f:"; od -An -v -tx1 "$f"
       done; echo
       timeout 20 dumpsys audio | head -n 600; echo
       timeout 20 dumpsys media.audio_flinger | head -n 300; } > "$s/audio.txt" 2>&1
@@ -177,6 +185,21 @@ snapshot() {
     log "state written to EDGE1BOOT:edge1-logs/${OUT##*/}/$1"
 }
 
+# "memcpy: N MB/s": the kernel copying 64MiB from tmpfs pages into a 4MiB user
+# buffer - both sides well past the 1MiB L2, so DRAM in and out, as in the video
+# component's frame copy. The best of three; nothing else is timed.
+membw() {
+    local f=/dev/edge1-membw t0 t1 ms best=0 i
+    dd if=/dev/zero of=$f bs=1048576 count=64 2>/dev/null || { echo "memcpy: no tmpfs file"; return; }
+    for i in 1 2 3; do
+        t0=$(date +%s%N); dd if=$f of=/dev/null bs=4194304 2>/dev/null; t1=$(date +%s%N)
+        ms=$(( (t1 - t0) / 1000000 ))
+        [ "$ms" -gt 0 ] && [ $((64000 / ms)) -gt "$best" ] && best=$((64000 / ms))
+    done
+    rm -f $f
+    echo "memcpy: $best MB/s (64MiB tmpfs to a 4MiB buffer, best of 3)"
+}
+
 # Decoder interrupts so far, rkvdec and hantro over all CPUs: one per decoded frame.
 dec_irqs() {
     grep 'video-codec' /proc/interrupts | awk '{ for (i = 2; i <= NF; i++) {
@@ -197,7 +220,7 @@ playing_snapshot() {
       cat /sys/class/devfreq/ff9a0000.gpu/load 2>/dev/null; echo
       # The decoders' clocks (kernel patch 0007 sets rkvdec's core and CABAC).
       grep -q ' /sys/kernel/debug ' /proc/mounts || mount -t debugfs debugfs /sys/kernel/debug
-      grep -E 'vdu|vcodec|cpll|gpll|npll' /sys/kernel/debug/clk/clk_summary; echo
+      grep -E 'vdu|vcodec|cpll|gpll|npll|dpll|ddr' /sys/kernel/debug/clk/clk_summary; echo
       # What the display controller shows: which CRTC (VOP) drives HDMI, and each
       # plane's framebuffer - NV12 on a plane is the video without the GPU.
       cat /sys/kernel/debug/dri/0/state 2> /dev/null; echo
@@ -332,6 +355,8 @@ alive() {
 #                      decoder's properties
 #   hdmi_audio         0: sound stays on the audio HAL's "Speaker" (Edge1 Tools
 #                      does not connect "HDMI Out"; audio_policy_configuration.xml)
+#   hdmi_surround      0: stereo only; 1..3: how Dolby/DTS goes out (the audio HAL,
+#                      patches/hardware/interfaces/0002)
 #   pd, vop, ui, cec   boot.scr's (USB PD, the VOP on HDMI, the menus' size,
 #                      HDMI-CEC): recorded here only
 #   pcie, system, install   boot.scr's too: the M.2 slot, Android on the NVMe,
@@ -340,7 +365,7 @@ alive() {
 # switched on (build/build-bootfs.sh has the file and the reasons).
 apply_options() {
     local f="$OPTS" key val applied="" bom big="" little="" gpu="" readahead="" wdelay="" q
-    local vhw="" vnv12="" vthreads="" vcopy="" hdmia=""
+    local vhw="" vnv12="" vthreads="" vcopy="" hdmia="" hdmis=""
     [ -f "$f" ] || return
     # The file is edited in Notepad: it may come back with a UTF-8 BOM ahead of the
     # first line, CRLF endings, tabs, or a "# note" after a value.
@@ -368,6 +393,7 @@ apply_options() {
             video_threads) vthreads=$val ;;
             video_copy_threads) vcopy=$val ;;
             hdmi_audio) hdmia=$val ;;
+            hdmi_surround) hdmis=$val ;;
             *) log "options: unknown key $key" ;;
         esac
     done < "$f"
@@ -407,16 +433,19 @@ apply_options() {
     case "$vthreads" in ''|1|2|3|4) ;; *) log "options: video_threads=$vthreads is outside 1..4, ignored"; vthreads= ;; esac
     case "$vcopy" in ''|1|2|3|4) ;; *) log "options: video_copy_threads=$vcopy is outside 1..4, ignored"; vcopy= ;; esac
     case "$hdmia" in ''|0|1) ;; *) log "options: hdmi_audio=$hdmia is not 0 or 1, ignored"; hdmia= ;; esac
+    case "$hdmis" in ''|0|1|2|3) ;; *) log "options: hdmi_surround=$hdmis is outside 0..3, ignored"; hdmis= ;; esac
     setprop_changed persist.vendor.edge1.hwdec "${vhw:-1}"
     setprop_changed persist.vendor.edge1.hwdec_nv12 "${vnv12:-1}"
     setprop_changed persist.vendor.edge1.hwdec_threads "${vthreads:-2}"
     setprop_changed persist.vendor.edge1.hwdec_copy_threads "${vcopy:-2}"
     setprop_changed persist.sys.edge1.hdmi_audio "${hdmia:-1}"
+    setprop_changed persist.vendor.edge1.hdmi_surround "${hdmis:-1}"
     [ -n "$vhw" ] && applied="$applied video_hw=$vhw"
     [ -n "$vnv12" ] && applied="$applied video_nv12=$vnv12"
     [ -n "$vthreads" ] && applied="$applied video_threads=$vthreads"
     [ -n "$vcopy" ] && applied="$applied video_copy_threads=$vcopy"
     [ -n "$hdmia" ] && applied="$applied hdmi_audio=$hdmia"
+    [ -n "$hdmis" ] && applied="$applied hdmi_surround=$hdmis"
     if [ -z "$ZRAM_PCT" ]; then :
     elif [ "$ZRAM_PCT" -le 75 ]; then
         applied="$applied zram=$ZRAM_PCT"

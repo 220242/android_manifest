@@ -290,6 +290,19 @@ def check_audio(lc, boot):
             details.append("HDMI has full volume: CEC took the TV as the volume (the TV's remote sets it)")
     else:
         details.append("no audio.txt snapshot")
+    # The audio HAL's own lines (patches/hardware/interfaces/0002): what the sink said it
+    # takes, and each multichannel or bitstream playback.
+    sinks = [m.group(1) for _, tag, msg in lc if tag == "AHAL_ModulePrimary"
+             for m in [re.search(r"HDMI sink (.*)", msg)] if m]
+    plays = [m.group(1) for _, tag, msg in lc if tag == "AHAL_StreamPrimary"
+             for m in [re.search(r"HDMI plays (.*)", msg)] if m]
+    if sinks:
+        details.append(f"sink {sinks[-1]}")
+        if "ELD missing" in sinks[-1]:
+            status = "WARN" if status == "OK" else status
+            details.append("no EDID audio data: stereo only (was the TV on at boot?)")
+    if plays:
+        details.append(f"surround played {len(plays)} time(s), last: {plays[-1]}")
     if ahal:
         status = "FAIL"
         details.append(f"{len(ahal)} AHAL_ error(s), first: {ahal[0]}")
@@ -651,6 +664,27 @@ def check_install(root):
         report("WARN", "install", f"no ending in the log (power cut?); last: {last[-1] if last else '(empty)'}")
 
 
+def check_memory(boot):
+    """The DDR clock and a memcpy rate (bootwatch's misc.txt, card 32 on): card 30's
+    4K frame copy ran at ~0.75 GB/s whatever the threads, so memory is the suspect
+    for 4K60. Information, not a pass mark - there is no earlier number to hold it
+    to."""
+    misc = read(snapshot(boot, "misc.txt") or "") or ""
+    bw = re.search(r"memcpy: (\d+) MB/s", misc)
+    clocks = {m.group(1): int(m.group(2)) for m in re.finditer(
+        r"^\s*(\S*(?:dpll|ddr)\S*)\s+\d+\s+\d+\s+\d+\s+(\d+)", misc, re.M)}
+    if not bw and not clocks:
+        report("--", "memory", "no memcpy line or DDR clock in misc.txt (cards before 32)")
+        return
+    details = []
+    for name in ("pll_dpll", "dpll", "clk_ddrc"):
+        if name in clocks:
+            details.append(f"{name} {clocks[name] // 1000000} MHz")
+    if bw:
+        details.append(f"memcpy {bw.group(1)} MB/s")
+    report("OK", "memory", "; ".join(details) or "DDR clocks: " + ", ".join(clocks))
+
+
 def check_boot(boot):
     name = os.path.basename(boot)
     alive = (read(os.path.join(boot, "alive.txt")) or "no alive.txt").strip()
@@ -667,6 +701,7 @@ def check_boot(boot):
     check_wifi(dmesg, lc)
     check_bt_remotes(lc)
     check_video(lc, boot)
+    check_memory(boot)
     check_overlay(boot)
     check_launcher(lc, boot)
     check_thermal(dmesg)
