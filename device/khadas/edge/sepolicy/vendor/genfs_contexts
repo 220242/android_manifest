@@ -45,3 +45,17 @@ genfscon sysfs /devices/platform/ff770000.syscon/ff770000.syscon:usb2phy@e460/ex
 # power button. More may show up in misc.txt's /sys/class/wakeup listing.
 genfscon sysfs /devices/platform/ff3d0000.i2c/i2c-4/4-001b/wakeup u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/gpio-keys/wakeup                u:object_r:sysfs_wakeup:s0
+
+# The USB-C ports' power supplies (kernel patch 0005): the health HAL reads what they
+# are, system_suspend their wakeup statistics.
+genfscon sysfs /devices/platform/ff3d0000.i2c/i2c-4/4-0022/power_supply u:object_r:sysfs_batteryinfo:s0
+genfscon sysfs /devices/platform/ff3e0000.i2c/i2c-8/8-0022/power_supply u:object_r:sysfs_batteryinfo:s0
+genfscon sysfs /devices/platform/ff3d0000.i2c/i2c-4/4-0022/power_supply/tcpm-source-psy-4-0022/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/ff3e0000.i2c/i2c-8/8-0022/power_supply/tcpm-source-psy-8-0022/wakeup u:object_r:sysfs_wakeup:s0
+
+# The LEDs (init.edge1.rc keeps sys_led steady once Android is up).
+genfscon sysfs /devices/platform/leds                            u:object_r:sysfs_leds:s0
+
+# NTFS drives (kernel NTFS3, patches/system/vold/0001): the label exFAT ones have, which
+# is what every rule for removable storage names.
+genfscon ntfs3 /                                                 u:object_r:exfat:s0

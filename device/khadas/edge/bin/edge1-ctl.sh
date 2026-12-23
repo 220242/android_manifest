@@ -218,7 +218,7 @@ case "$1" in
         req="$2" rc=0 i=0
         while :; do
             request "$req"; rc=$?
-            next="$(getprop sys.edge1.ctl)"
+            next="$(getprop vendor.edge1.ctl)"
             i=$((i + 1))
             [ -n "$next" ] && [ "$next" != "$req" ] && [ $i -lt 20 ] || break
             req="$next"

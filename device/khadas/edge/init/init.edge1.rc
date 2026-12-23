@@ -64,7 +64,7 @@ on boot && property:ro.debuggable=1
 # Edge1 Tools' root helper (bin/edge1-ctl.sh): CPU/GPU clock modes and the logs on
 # the card. Started from init.edge1.ctl.rc on /product - a vendor file may not watch
 # the sys.* / persist.sys.* properties the app (system user) sets - and init expands
-# the property into the arguments. The script reads sys.edge1.ctl again when it is
+# the property into the arguments. The script reads vendor.edge1.ctl again when it is
 # done: a request made while it runs starts nothing here.
 service edge1_ctl /vendor/bin/edge1-ctl.sh request ${sys.edge1.ctl:-none}
     user root
