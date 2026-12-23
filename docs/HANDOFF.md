@@ -288,14 +288,22 @@ not reachable from it.
     an earlier boot with logs had switched on for good.
 * Video, 4K60 (card 30: 35-43 fps; every layer DEVICE, the overlay at alpha 1 -
   confirmed). The frame copy into the output buffer takes 16-17 ms whether one
-  thread or two do it (~0.75 GB/s, 1440p the same rate): the write-combined dumb
-  buffer is the limit, so more copy threads will not reach 60. Two ways on: a
-  cached destination (minigbm allocating the video buffer from a cached dma-buf
-  heap and importing it into rockchip-drm for scanout - the VOP has an IOMMU - with
-  a cache clean on unlock), or no copy at all (rkvdec decoding into the gralloc
-  buffers, V4L2 DMABUF import in FFmpeg's request hwaccel). Neither measured yet:
-  first time a memcpy into a scanout NV12 AHardwareBuffer against one into malloc'd
-  memory on the board. On a 1080p TV, 1080p60 plays at 60 (copy 4 ms).
+  thread or two do it (~0.75 GB/s, 1440p the same rate): not a core but memory -
+  the DRAM, or the write-combined dumb buffer. Card 32 measures which: the
+  bootwatch's `misc.txt` has the DDR clock (`pll_dpll`, as the bootloader left it:
+  this kernel has no DMC devfreq) and a `memcpy: N MB/s` line, and `playing-N.txt`
+  the DDR clocks while a video plays; edge1-logcheck prints both as "memory". A
+  memcpy near 0.75-1.5 GB/s with the DDR at 400 MHz or less means the DRAM is the
+  wall (then: DDR at its rated clock - the bootloader's DDR init or DMC devfreq,
+  both untested here); a memcpy well above the copy's rate means the write-combined
+  destination is (then: a cached destination - minigbm allocating video buffers from
+  a cached dma-buf heap, imported into rockchip-drm for scanout). Either way the
+  copy itself is the bigger prize: zero copy (HW_DECODE.md phase 4), rkvdec's
+  CAPTURE buffers handed to SurfaceFlinger. That needs external/ffmpeg_codec2's
+  component and r75's Codec2 output path (`frameworks/av/media/codec2/hal/client/
+  output.cpp`, `vndk/platform/C2BqBuffer.cpp`) and minigbm's
+  `cros_gralloc_handle.h` from the owner's tree - not reachable from a cloud
+  session; asked for after card 32 was started. On a 1080p TV, 1080p60 plays at 60.
 * On a 4K TV the big VOP offers 3840x2160 modes, and Android picks the
   TV's preferred mode - the UI rendered at 4K by a Mali T860. Now capped: `ui=` in
   edge1-options.txt (default 1080) goes through boot.scr as androidboot.edge1.ui, and

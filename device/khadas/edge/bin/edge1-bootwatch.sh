@@ -114,7 +114,11 @@ snapshot() {
       # bytes of it - all zeros or one repeated word is a TRNG that never ran, and
       # a read that times out one that never finished. build/edge1-logcheck.py.
       echo "rng_current: $(cat /sys/class/misc/hw_random/rng_current 2>&1)"
-      echo "hw_random bytes:"; timeout 5 head -c 64 /dev/hw_random | od -x; } > "$s/misc.txt" 2>&1
+      echo "hw_random bytes:"; timeout 5 head -c 64 /dev/hw_random | od -x; echo
+      # Memory (card 30: a 4K frame copies at ~0.75 GB/s, one thread or two). The
+      # DDR clock as the bootloader left it (no DMC devfreq in this kernel), and a
+      # memcpy-sized read: 64MiB out of tmpfs into a 4MiB buffer, the best of three.
+      grep -E 'dpll|ddr' /sys/kernel/debug/clk/clk_summary; membw; } > "$s/misc.txt" 2>&1
     timeout 20 dumpsys -l > "$s/services.txt" 2>&1
     timeout 20 dumpsys SurfaceFlinger > "$s/surfaceflinger.txt" 2>&1
     # Wi-Fi and Bluetooth: interfaces, rfkill switches, and what the framework
@@ -177,6 +181,21 @@ snapshot() {
     log "state written to EDGE1BOOT:edge1-logs/${OUT##*/}/$1"
 }
 
+# "memcpy: N MB/s": the kernel copying 64MiB from tmpfs pages into a 4MiB user
+# buffer - both sides well past the 1MiB L2, so DRAM in and out, as in the video
+# component's frame copy. The best of three; nothing else is timed.
+membw() {
+    local f=/dev/edge1-membw t0 t1 ms best=0 i
+    dd if=/dev/zero of=$f bs=1048576 count=64 2>/dev/null || { echo "memcpy: no tmpfs file"; return; }
+    for i in 1 2 3; do
+        t0=$(date +%s%N); dd if=$f of=/dev/null bs=4194304 2>/dev/null; t1=$(date +%s%N)
+        ms=$(( (t1 - t0) / 1000000 ))
+        [ "$ms" -gt 0 ] && [ $((64000 / ms)) -gt "$best" ] && best=$((64000 / ms))
+    done
+    rm -f $f
+    echo "memcpy: $best MB/s (64MiB tmpfs to a 4MiB buffer, best of 3)"
+}
+
 # Decoder interrupts so far, rkvdec and hantro over all CPUs: one per decoded frame.
 dec_irqs() {
     grep 'video-codec' /proc/interrupts | awk '{ for (i = 2; i <= NF; i++) {
@@ -197,7 +216,7 @@ playing_snapshot() {
       cat /sys/class/devfreq/ff9a0000.gpu/load 2>/dev/null; echo
       # The decoders' clocks (kernel patch 0007 sets rkvdec's core and CABAC).
       grep -q ' /sys/kernel/debug ' /proc/mounts || mount -t debugfs debugfs /sys/kernel/debug
-      grep -E 'vdu|vcodec|cpll|gpll|npll' /sys/kernel/debug/clk/clk_summary; echo
+      grep -E 'vdu|vcodec|cpll|gpll|npll|dpll|ddr' /sys/kernel/debug/clk/clk_summary; echo
       # What the display controller shows: which CRTC (VOP) drives HDMI, and each
       # plane's framebuffer - NV12 on a plane is the video without the GPU.
       cat /sys/kernel/debug/dri/0/state 2> /dev/null; echo

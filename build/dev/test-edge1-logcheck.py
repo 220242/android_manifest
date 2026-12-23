@@ -54,6 +54,8 @@ expect('log "ui: androidboot.edge1.ui=' in bootwatch and "menus drawn within" in
 expect('log "thermal$line"' in bootwatch, "bootwatch's thermal line moved")
 expect('echo "rng_current: ' in bootwatch and 'echo "hw_random bytes:"' in bootwatch,
        "bootwatch's misc.txt has no rng_current / hw_random bytes")
+expect('echo "memcpy: $best MB/s' in bootwatch and "grep -E 'dpll|ddr'" in bootwatch,
+       "bootwatch's misc.txt has no memcpy line / DDR clock")
 expect('decoder interrupts $(( (b - a) / 2 ))/s' in bootwatch, "playing-N.txt's decode rate line moved")
 expect('"$s/packages.txt"' in bootwatch and "signatures=" in bootwatch, "packages.txt moved")
 for snap in ("120s", "completed", "timeout"):
@@ -206,7 +208,9 @@ def card(base, good):
     write(os.path.join(b2, "logcat.txt"), logcat)
     snap = os.path.join(b2, "completed")
     write(os.path.join(snap, "misc.txt"), "Permissive\n\nrng_current: "
-          + ("rockchip-rng\nhw_random bytes:\n0000000 1a2b 3c4d 9f00 77e1 0c3d aa51 6b20 e3d4\n0000100\n" if good
+          + ("rockchip-rng\nhw_random bytes:\n0000000 1a2b 3c4d 9f00 77e1 0c3d aa51 6b20 e3d4\n0000100\n\n"
+              "    pll_dpll                         1       1        0        800000000   0     0  50000  Y  deviceless\n"
+              "memcpy: 1830 MB/s (64MiB tmpfs to a 4MiB buffer, best of 3)\n" if good
              else "none\nhw_random bytes:\n0000000 0000 0000 0000 0000 0000 0000 0000 0000\n0000100\n"))
     write(os.path.join(snap, "audio.txt"), AUDIO_GOOD if good else AUDIO_BAD)
     write(os.path.join(snap, "packages.txt"), PKG_GOOD if good else PKG_BAD)
@@ -244,6 +248,8 @@ try:
                  "Bluetooth remotes", "video playing-1.txt", "overlay alpha", "thermal", "crashes",
                  "signatures", "install"):
         expect(st.get(name) == "OK", f"good card: {name} is {st.get(name)}, want OK\n{out}")
+    expect(st.get("memory") == "OK" and "pll_dpll 800 MHz; memcpy 1830 MB/s" in out,
+           f"good card: memory line\n{out}")
     expect("perf 3840x2160 vp9: 2 lines, fps 30-59" in out, f"good card: perf summary missing\n{out}")
 
     bad = card(os.path.join(tmp, "bad"), False)
