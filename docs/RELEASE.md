@@ -8,7 +8,7 @@ their TV box, what is done, and the order the rest goes in.
 | | bring-up (now) | release |
 |---|---|---|
 | Variant | `userdebug` | `user`: no root, adb off until enabled in Developer options |
-| SELinux | permissive (`androidboot.selinux=permissive`) | enforcing - `user` builds ignore the switch |
+| SELinux | enforcing from card 33, permissive after two boots that did not complete | enforcing - `user` builds ignore the switch |
 | Signing | the builder's own keys (dev-keys) | the same, kept |
 | adb | needs authorization (pairing) | off by default, authorization |
 | Logs on the card | `edge1-bootwatch` (debuggable builds only) | none |
@@ -59,28 +59,37 @@ their TV box, what is done, and the order the rest goes in.
   nothing is written to the card at all - the userdebug build stops being a
   bring-up recorder without a rebuild.
 
+### Card 33: what an ordinary TV box has (written and tested off the board only)
+
+* **Factory reset** that resets: Settings' and Edge1 Tools' request is read from misc by
+  `bin/edge1-reset.sh` before `/data` is mounted. `reset=1` in edge1-options.txt too.
+* **Updating the system on the eMMC** without losing apps and settings: from the card,
+  Edge1 Tools > This box, or `install=emmc-update`. The installer has a screen of its
+  own, with a button that calls it off.
+* **Quiet boot:** a logo from the kernel's start, the same one as the boot animation.
+* **SELinux enforcing**, with a way back that needs nobody (BOOT.md).
+* **NTFS** drives, read and write (kernel ntfs3 and a vold patch). One that was pulled out
+  while in use, or that Windows left in its fast-startup state, is read-only until Windows
+  has checked it.
+* **First-run setup:** remote, language, network, time zone, the apps on the image.
+* **A launcher of its own** (Edge1 Home): banners, order, hiding, uninstalling. Others are
+  chosen in Edge1 Tools as before.
+* **Screensaver and sleep:** a clock that moves after 10 minutes, HDMI off two hours later.
+  Holding the power key asks before it shuts down.
+* **A version**, in Edge1 Tools > This box: `version` in
+  `apps/Edge1Tools/res/values/strings.xml`, to be raised with each release.
+* **A `user` build:** `.\Start-EdgeBuild.ps1 -Variant user`. It has no bootwatch, so no
+  logs, no fallback, no installer card and no clock limits read from the card.
+
 ## Left, in order
 
-1. **Stability.** Cards 18-19 reset at random under load; nothing goes out like that.
-   Card 21 ran 14 minutes without a reset at lower clocks (`edge1-options.txt`); next
-   longer sessions, then full clocks, to tell whether it is power.
-2. **SELinux enforcing on userdebug.** With the denials of a full permissive card at
-   (near) zero, take `androidboot.selinux=permissive` out of the userdebug command line
-   (BoardConfig.mk) for one card. Whatever is still missing shows as a denial with
-   the bootwatch still writing logs, and the build can go back in one line.
-3. **A `user` build.** The variant is a parameter of `build/build.sh` already
-   (`provision-wsl.sh` passes `userdebug`); the Windows script needs the switch, and
-   the image stage nothing (it packs whatever `out/` holds). On a user build there is
-   no log on the card, so it comes only after 1 and 2.
-4. **Install to the eMMC.** The installer travels in the image
-   (`/vendor/bin/edge1-install-internal.sh`) and has never been run on the board.
-   An SD card is fine to run from but slower and wears.
-5. **Factory reset.** Settings > Reset reboots with a wipe request in the misc
-   partition; nothing on this boot path acts on it (Armbian's U-Boot runs our boot
-   script, which boots Android normally). The script could check misc and erase
-   userdata's first blocks - `mount_all` reformats an unreadable `/data` - but it runs
-   on a U-Boot with a short command list, so it waits until the rest is settled.
-6. **Hardware video decoding** - docs/HW_DECODE.md.
+1. **Card 33 on the board:** a first boot, a reset, an eMMC update, an NTFS disk, a day of
+   use with SELinux enforcing and no denial that matters.
+2. **Stability** at full clocks over days, not hours.
+3. **A `user` build** given a run once 1 and 2 are done.
+4. **Updates over the network.** There is a way to replace the system, and nowhere to get
+   it from: it needs a server, or releases on GitHub, and a signed list of versions.
+5. **Verified boot** is off for good on this path: Armbian's U-Boot checks nothing.
 
 Not reachable on this hardware and AOSP: Widevine (vendor code, and L1 needs a TEE),
 Google apps and Play certification, hardware-backed keys (no TEE).

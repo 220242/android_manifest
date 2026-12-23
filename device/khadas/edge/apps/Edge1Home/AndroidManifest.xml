@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Edge1 Home (Android.bp says why it is what it is). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.edge1.home">
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <uses-feature android:name="android.software.leanback" android:required="true" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <application
+        android:label="@string/app_name"
+        android:icon="@drawable/icon"
+        android:theme="@style/Theme.Home"
+        android:allowBackup="true"
+        android:supportsRtl="true">
+        <!-- Priority 2: the default HOME while the owner has not chosen another
+             (TvProvision's 3 comes first, once, on the first boot). -->
+        <activity
+            android:name=".HomeActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation"
+            android:launchMode="singleTask"
+            android:resumeWhilePausing="true"
+            android:exported="true">
+            <intent-filter android:priority="2">
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <!-- The default screensaver (Edge1 Tools' Defaults sets it, once). -->
+        <service
+            android:name=".ClockDream"
+            android:label="@string/dream_name"
+            android:icon="@drawable/icon"
+            android:permission="android.permission.BIND_DREAM_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.dreams.DreamService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

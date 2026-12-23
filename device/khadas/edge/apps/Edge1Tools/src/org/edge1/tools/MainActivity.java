@@ -10,6 +10,9 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SELinux;
+import android.os.SystemProperties;
+import android.text.format.DateFormat;
 import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -20,6 +23,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -51,6 +55,8 @@ public class MainActivity extends Activity {
     private View rowAutostart;
     private View rowSound;
     private View rowLauncher;
+    private View rowUpdate;
+    private View rowInstall;
     private View cardLogs;
     private View rowLogs;
     private View rowLogsClear;
@@ -120,6 +126,8 @@ public class MainActivity extends Activity {
                 getString(R.string.power_restart_text), R.drawable.ic_restart, v -> confirmPower(false));
         Ui.row(findViewById(R.id.row_power_off), getString(R.string.power_off),
                 getString(R.string.power_off_text), R.drawable.ic_power, v -> confirmPower(true));
+
+        buildAbout();
 
         cardLogs = findViewById(R.id.card_logs);
         rowLogs = Ui.row(findViewById(R.id.row_logs), getString(R.string.logs_switch), null, 0,
@@ -243,6 +251,7 @@ public class MainActivity extends Activity {
         Ui.text(rowLogsClear, R.id.summary,
                 getString(logsOn ? R.string.logs_clear_first : R.string.logs_clear_text));
 
+        refreshAbout();
         refreshPerf();
         if (refreshApps()) {
             handler.removeCallbacks(poll);
@@ -309,6 +318,86 @@ public class MainActivity extends Activity {
                         pm.reboot(null);
                     }
                 })
+                .show();
+    }
+
+    // --- this box ---
+
+    private void buildAbout() {
+        rowUpdate = Ui.row(findViewById(R.id.row_update), getString(R.string.install_row_update),
+                getString(R.string.install_row_update_text), R.drawable.ic_disk,
+                v -> confirmInstall(true));
+        rowInstall = Ui.row(findViewById(R.id.row_install), getString(R.string.install_row_new),
+                getString(R.string.install_row_new_text), R.drawable.ic_disk,
+                v -> confirmInstall(false));
+        Ui.row(findViewById(R.id.row_setup), getString(R.string.setup_row),
+                getString(R.string.setup_row_text), R.drawable.ic_restart,
+                v -> startActivity(new Intent(this, SetupActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
+        Ui.row(findViewById(R.id.row_reset), getString(R.string.reset_row),
+                getString(R.string.reset_row_text), R.drawable.ic_erase, v -> confirmReset());
+    }
+
+    private void refreshAbout() {
+        String medium = Perf.medium();
+        StringBuilder b = new StringBuilder();
+        b.append(getString(R.string.about_version, getString(R.string.version),
+                DateFormat.getMediumDateFormat(this).format(new Date(Build.TIME))));
+        b.append('\n').append(getString(R.string.about_android, Build.VERSION.RELEASE,
+                System.getProperty("os.version", "?")));
+        int where = medium.equals("card") ? R.string.about_card
+                : medium.equals("emmc") ? R.string.about_emmc
+                : medium.equals("nvme") ? R.string.about_nvme : 0;
+        if (where != 0) b.append('\n').append(getString(where));
+        b.append('\n').append(getString(SELinux.isSELinuxEnforced()
+                ? R.string.about_enforcing : R.string.about_permissive));
+        if (Perf.safeBoot()) b.append("\n\n").append(getString(R.string.about_safe));
+        ((TextView) findViewById(R.id.about)).setText(b);
+        // The installer copies the card it runs from.
+        int install = medium.equals("card") ? View.VISIBLE : View.GONE;
+        rowUpdate.setVisibility(install);
+        rowInstall.setVisibility(install);
+    }
+
+    /**
+     * edge1-ctl writes install= into the card's edge1-options.txt, and the next boot
+     * does it (bin/edge1-install-boot.sh), with a minute to call it off.
+     */
+    private void confirmInstall(boolean update) {
+        new AlertDialog.Builder(this)
+                .setTitle(update ? R.string.install_row_update : R.string.install_row_new)
+                .setMessage(update ? R.string.install_ask_update : R.string.install_ask_new)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.install_start, (d, w) -> {
+                    SystemProperties.set("sys.edge1.ctl_result", "");
+                    Perf.request(update ? "install-emmc-update" : "install-emmc");
+                    waitInstall(20);
+                })
+                .show();
+    }
+
+    /** Restarts once the line is on the card; ten seconds at most. */
+    private void waitInstall(int tries) {
+        String r = SystemProperties.get("sys.edge1.ctl_result", "");
+        if (r.equals("ok")) {
+            getSystemService(PowerManager.class).reboot(null);
+        } else if (!r.isEmpty() || tries == 0) {
+            Toast.makeText(this, getString(R.string.install_no_card, r), Toast.LENGTH_LONG).show();
+        } else {
+            handler.postDelayed(() -> waitInstall(tries - 1), 500);
+        }
+    }
+
+    /** As Settings' own: the framework leaves the request for the next boot (edge1-reset.sh). */
+    private void confirmReset() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.reset_row)
+                .setMessage(R.string.reset_ask)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.reset_do, (d, w) -> sendBroadcast(
+                        new Intent(Intent.ACTION_FACTORY_RESET).setPackage("android")
+                                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                                .putExtra(Intent.EXTRA_REASON, "edge1-tools")))
                 .show();
     }
 

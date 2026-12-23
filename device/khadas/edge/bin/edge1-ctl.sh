@@ -5,6 +5,9 @@
 #
 #   edge1-ctl.sh request <nonce>:perf:<big>:<little>:<gpu>   a mode picked in the app (MHz)
 #   edge1-ctl.sh request <nonce>:logs-off | logs-on | logs-clear
+#   edge1-ctl.sh request <nonce>:install-emmc | install-emmc-update
+#                                                            the card installs itself at
+#                                                            the next boot
 #   edge1-ctl.sh boot <big>:<little>:<gpu>                   the app's last mode, at boot
 #
 # Edge1 Tools runs as the system user, which may set sys.* and persist.sys.*
@@ -71,6 +74,20 @@ write_logs() {
             printf 'logs=%s%s\n' "$1" "$crlf"
         fi
     } > "$OPTS.new" && mv "$OPTS.new" "$OPTS"
+}
+
+# "install=$1" as the last word on it: every other such line off, this one added. The
+# next boot's boot.scr reads it (bin/edge1-install-boot.sh does it, and undoes the line).
+write_install() {
+    local line crlf=""
+    grep -q "$CR\$" "$OPTS" && crlf=$CR
+    {
+        while IFS= read -r line || [ -n "$line" ]; do
+            case "$line" in install=*) line="#$line" ;; esac
+            printf '%s\n' "$line"
+        done < "$OPTS"
+        printf 'install=%s%s\n' "$1" "$crlf"
+    } > "$OPTS.new" && mv "$OPTS.new" "$OPTS" && sync && grep -q "^install=$1" "$OPTS"
 }
 
 # "big:little:gpu" into $big $little $gpu; false unless three numbers.
@@ -194,6 +211,18 @@ request() {
             card_rw && rm -rf "$MNT/edge1-logs" && log "logs-clear: edge1-logs deleted"
             card_done
             ;;
+        install-emmc|install-emmc-update)
+            # The app restarts the board on "ok" (init.edge1.ctl.rc passes it on).
+            if card && card_rw && write_install "${r#install-}"; then
+                log "$r: install=${r#install-} in edge1-options.txt, for the next boot"
+                v=ok
+            else
+                log "$r: could not write edge1-options.txt"
+                v=no-card
+            fi
+            card && card_done
+            setprop vendor.edge1.ctl_result "$v"
+            ;;
         none|'') ;;
         *) log "unknown request '$1'"; return 1 ;;
     esac
@@ -218,7 +247,7 @@ case "$1" in
         req="$2" rc=0 i=0
         while :; do
             request "$req"; rc=$?
-            next="$(getprop sys.edge1.ctl)"
+            next="$(getprop vendor.edge1.ctl)"
             i=$((i + 1))
             [ -n "$next" ] && [ "$next" != "$req" ] && [ $i -lt 20 ] || break
             req="$next"

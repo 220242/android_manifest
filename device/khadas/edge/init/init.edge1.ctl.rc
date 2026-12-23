@@ -11,8 +11,16 @@
 #                          (the nonce makes a repeated request a change too)
 #   persist.sys.edge1.perf <big>:<little>:<gpu>  the last mode, set again at boot
 #                          where no card's edge1-options.txt is in charge
+#   vendor.edge1.ctl       the same request, for the script: with SELinux enforcing it
+#                          may not read a sys.* property, so init copies it.
 on property:sys.edge1.ctl=*
+    setprop vendor.edge1.ctl ${sys.edge1.ctl}
     start edge1_ctl
+
+#   sys.edge1.ctl_result   how an install-... request went, "ok" or not; the script may
+#                          set only the vendor's
+on property:vendor.edge1.ctl_result=*
+    setprop sys.edge1.ctl_result ${vendor.edge1.ctl_result}
 
 on property:sys.boot_completed=1
     start edge1_ctl_boot

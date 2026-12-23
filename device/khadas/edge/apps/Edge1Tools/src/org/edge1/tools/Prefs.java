@@ -15,6 +15,12 @@ final class Prefs {
     /** The owner's launcher (Launchers): put back as HOME after each boot. */
     static final String LAUNCHER = "launcher";
 
+    /** Defaults.VERSION that has been applied. */
+    static final String DEFAULTS = "defaults";
+    /** The first-run setup (SetupActivity): finished or skipped, and the step it is on. */
+    static final String SETUP_DONE = "setup_done";
+    static final String SETUP_STEP = "setup_step";
+
     /** Overlay corners, in the order the position button cycles through them. */
     static final int POS_TOP_RIGHT = 0;
     static final int POS_TOP_LEFT = 1;

@@ -18,5 +18,4 @@ userdebug_or_eng(`
   dontaudit edge1_install self:{ capability capability2 } *;
   dontaudit edge1_install { service_manager_type }:service_manager *;
   dontaudit edge1_install domain:binder *;
-  dontaudit domain edge1_install:{ fd fifo_file } *;
 ')

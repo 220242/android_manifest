@@ -18,3 +18,6 @@ get_prop(mediacodec, vendor_edge1_hwdec_prop)
 # composer read the buffer's metadata through the mapper (apps: enforcing.te).
 allow hal_graphics_composer mediacodec:fd use;
 allow { surfaceflinger hal_graphics_composer } tmpfs:file { getattr map read write };
+# Its own memfd needs a rule too: sizing it is a write, and a refused one makes the
+# component copy every frame. mediaserver is the client when an app uses MediaPlayer.
+allow { mediacodec mediaserver } tmpfs:file { getattr map read write };

@@ -281,6 +281,23 @@ try:
     for name in ("thermal", "signatures", "Bluetooth remotes", "zero copy"):
         expect(st.get(name) == "WARN", f"bad card: {name} is {st.get(name)}, want WARN\n{out}")
 
+    # SELinux: the mode the bootwatch notes, what enforcing denied, and a safe boot.
+    def selinux(tail):
+        c = card(os.path.join(tmp, "selinux"), True)
+        with open(os.path.join(c, "edge1-logs", "boot-00042", "dmesg.txt"), "a") as f:
+            f.write(tail)
+        o = run(c)[1]
+        return statuses(o).get("SELinux"), o
+    done = "[   60.1] edge1-bootwatch: boot completed, SELinux Enforcing\n"
+    denial = ("[   61.0] type=1400 audit(1.2:3): avc:  denied  { read } for  pid=7 comm=\"x\" name=\"type\" "
+              "scontext=u:r:hal_health_default:s0 tcontext=u:object_r:sysfs:s0 tclass=file permissive=%d\n")
+    expect(selinux("")[0] == "--", "SELinux: a card from before the line")
+    expect(selinux(done + denial % 1)[0] == "OK", "SELinux: enforcing, a permissive domain's denial")
+    st1, o1 = selinux(done + denial % 0)
+    expect(st1 == "WARN" and "hal_health_default -> sysfs:file {read} x1" in o1, f"SELinux: a denial\n{o1}")
+    expect(selinux("[   60.1] edge1-bootwatch: safe boot (two boots in a row did not complete): "
+                   "SELinux Permissive, until\n")[0] == "FAIL", "SELinux: a safe boot")
+
     # hdmi_audio=0 is a choice, not a failure.
     lpath = os.path.join(bad, "edge1-logs", "boot-00042", "logcat.txt")
     write(lpath, lc("I", "Edge1HdmiAudio", "HDMI Out not connected, as wanted"))

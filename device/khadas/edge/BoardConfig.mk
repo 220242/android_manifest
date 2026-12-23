@@ -182,22 +182,18 @@ BOARD_KERNEL_CMDLINE += androidboot.veritymode=eio
 # adapter, so everything that would normally be read off ttyS2 has to be readable
 # off the HDMI screen instead.
 #
-#   console=tty0   the kernel log on the HDMI framebuffer console as well as the
-#                  UART. CONFIG_DRM_FBDEV_EMULATION and CONFIG_FB are in the kernel
-#                  fragment, so fbcon comes up on the DRM device. ttyS2 stays the
-#                  last console= and so remains /dev/console.
+#   console=tty0 and androidboot.selinux=permissive
+#                  the kernel log on HDMI and a policy that only logs: both were
+#                  here up to card 32. boot.scr decides now (flash/boot.cmd) - off,
+#                  as on any TV box, and back by themselves after two boots in a row
+#                  that did not complete, or for good with bootlog=1 and
+#                  selinux=permissive in edge1-options.txt. init honours the second
+#                  only on a non-user build (init/selinux.cpp:98-108).
 #
 #   androidboot.init_fatal_panic=true
 #                  a fatal init error panics the kernel instead of rebooting
 #                  (system/core/init/reboot_utils.cpp:50-57). A reboot would scroll
 #                  the reason off the screen and loop; a panic leaves it there.
-#
-#   androidboot.selinux=permissive
-#                  a first boot of a new port with enforcing SELinux fails on the
-#                  first missing rule, with the denial in a log nobody can read yet.
-#                  Permissive logs the same denials and lets boot continue, so they
-#                  can be collected with adb and fixed. init only honours it on a
-#                  non-user build (init/selinux.cpp:98-108, ALLOW_PERMISSIVE_SELINUX).
 #
 #   panic=20       reboot 20 seconds after a panic instead of hanging. The panic
 #                  stays on the screen that long; then the warm reset keeps RAM, so
@@ -206,9 +202,7 @@ BOARD_KERNEL_CMDLINE += androidboot.veritymode=eio
 #                  as edge1-pstore.bin. A hang would need a power cycle, which loses
 #                  it. The price is a boot loop while something panics - pull the
 #                  card to stop it.
-BOARD_KERNEL_CMDLINE := console=tty0 $(BOARD_KERNEL_CMDLINE)
 BOARD_KERNEL_CMDLINE += androidboot.init_fatal_panic=true
-BOARD_KERNEL_CMDLINE += androidboot.selinux=permissive
 BOARD_KERNEL_CMDLINE += panic=20
 #   printk.devkmsg=on
 #                  no rate limit on what userspace writes to /dev/kmsg. init logs
