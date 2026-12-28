@@ -1,0 +1,25 @@
+# edge1-reset (bin/edge1-reset.sh): the factory reset, run by init on "fs" with /data
+# not yet mounted. It reads and clears the request in misc and blanks userdata's
+# start. On a user build only a fixed list of domains may open misc, and
+# vendor_misc_writer is the vendor's one on it (AOSP's misc_writer, not on this
+# image) - so the script runs as that.
+init_daemon_domain(vendor_misc_writer)
+
+allow vendor_misc_writer vendor_shell_exec:file rx_file_perms;
+allow vendor_misc_writer vendor_toolbox_exec:file rx_file_perms;
+allow vendor_misc_writer kmsg_device:chr_file w_file_perms;
+allow vendor_misc_writer misc_block_device:blk_file rw_file_perms;
+allow vendor_misc_writer userdata_block_device:blk_file w_file_perms;
+
+# reset=1: the line is commented out in edge1-options.txt first. Which partitions
+# are EDGE1BOOT comes from sysfs, and the FAT is mounted where the bootwatch and
+# edge1-ctl have it.
+allow vendor_misc_writer self:global_capability_class_set sys_admin;
+r_dir_file(vendor_misc_writer, sysfs)
+r_dir_file(vendor_misc_writer, sysfs_mmc_host)
+allow vendor_misc_writer { sysfs_dm sysfs_loop sysfs_zram }:dir search;
+dontaudit vendor_misc_writer sysfs_type:file r_file_perms;
+allow vendor_misc_writer mnt_vendor_file:dir { create_dir_perms mounton };
+allow vendor_misc_writer vfat:dir create_dir_perms;
+allow vendor_misc_writer vfat:file create_file_perms;
+allow vendor_misc_writer vfat:filesystem { mount unmount };

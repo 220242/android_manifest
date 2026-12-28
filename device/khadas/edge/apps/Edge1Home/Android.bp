@@ -1,0 +1,17 @@
+// Edge1 Home: the launcher this image starts with, and the clock screensaver. In place
+// of AOSP's TvSampleLeanbackLauncher, a sample that shows what a launcher must do and
+// not what one looks like. Plain SDK, no special permission: privileged only because
+// PackageManager lets nobody else have a HOME filter with a priority, and without one
+// Android asks "which launcher?" after every other launcher that gets installed.
+android_app {
+    name: "Edge1Home",
+    srcs: ["src/**/*.java"],
+    resource_dirs: ["res"],
+    manifest: "AndroidManifest.xml",
+    sdk_version: "current",
+    privileged: true,
+    system_ext_specific: true,
+    optimize: {
+        enabled: false,
+    },
+}

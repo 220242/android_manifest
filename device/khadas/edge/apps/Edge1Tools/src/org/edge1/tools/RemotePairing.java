@@ -39,6 +39,7 @@ public class RemotePairing extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters params) {
+        if (InstallActivity.pending()) return false;
         String input = externalInput(this);
         if (input != null) {
             Log.i(TAG, "input device connected (" + input + "), no pairing screen");

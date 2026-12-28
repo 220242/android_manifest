@@ -96,7 +96,7 @@
     <!-- Power -->
     <string name="power_title">Power</string>
     <string name="power_restart">Restart</string>
-    <string name="power_restart_text">Starts Android again, from the card.</string>
+    <string name="power_restart_text">Starts Android again.</string>
     <string name="power_restart_title">Restart now?</string>
     <string name="power_restart_confirm">Open apps are closed and the box starts again in about two minutes.</string>
     <string name="power_restart_do">Restart</string>
@@ -105,4 +105,87 @@
     <string name="power_off_title">Shut down now?</string>
     <string name="power_off_confirm">The board turns off completely. The remote and the gamepad cannot wake it - press the POWER button on the board, or unplug and replug the power.</string>
     <string name="power_off_do">Shut down</string>
+
+    <!-- The version, for people: bump it with each card (docs/RELEASE.md). -->
+    <string name="version" translatable="false">1.0-beta1</string>
+
+    <!-- This box, the installer and its screen, the first-run setup -->
+    <string name="about_title">This box</string>
+    <string name="about_version">Version %1$s, built %2$s</string>
+    <string name="about_android">Android %1$s, kernel %2$s</string>
+    <string name="about_card">Runs from the memory card</string>
+    <string name="about_emmc">Runs from the built-in eMMC</string>
+    <string name="about_nvme">Runs from the SSD</string>
+    <string name="about_enforcing">SELinux: enforcing</string>
+    <string name="about_permissive">SELinux: permissive</string>
+    <string name="about_safe">Safe boot: two boots in a row did not complete, so this one runs with SELinux permissive. Send the card\'s logs; delete edge1-try.txt from the card to go back to normal.</string>
+    <string name="install_row_update">Update the system on the eMMC</string>
+    <string name="install_row_update_text">Puts this card\'s version over the one already there. Apps and settings stay.</string>
+    <string name="install_row_new">Install on the eMMC</string>
+    <string name="install_row_new_text">Copies this system to the built-in memory, to run without the card. Everything there is erased.</string>
+    <string name="install_ask_update">The box restarts and updates the system on the eMMC. It takes several minutes, then it turns itself off. Do not cut the power.</string>
+    <string name="install_ask_new">EVERYTHING on the eMMC will be erased, another system there included. The box restarts, copies itself there in several minutes, and turns itself off. Do not cut the power.</string>
+    <string name="install_start">Restart and install</string>
+    <string name="install_no_card">The card did not take the request: %1$s</string>
+    <string name="reset_row">Factory reset</string>
+    <string name="reset_row_text">Erases apps, accounts and settings. The box starts as new.</string>
+    <string name="reset_ask">All apps, accounts and settings on this box will be erased, and it restarts with the first setup. This cannot be undone.</string>
+    <string name="reset_do">Erase everything</string>
+    <string name="setup_row">Run the first setup again</string>
+    <string name="setup_row_text">Remote, language, network, time zone, apps</string>
+    <string name="setup_count">Step %1$d of %2$d</string>
+    <string name="setup_next">Next</string>
+    <string name="setup_skip">Skip setup</string>
+    <string name="setup_finish">Start</string>
+    <string name="setup_remote">Connect a remote</string>
+    <string name="setup_remote_text">Put the Bluetooth remote in pairing mode: on most, hold HOME and BACK (or OK and BACK) for a few seconds until its light blinks. A USB keyboard, mouse receiver or gamepad works too: just plug it in.</string>
+    <string name="setup_remote_search">Search for a remote</string>
+    <string name="setup_remote_search_text">Opens by itself in a few seconds</string>
+    <string name="setup_language">Language</string>
+    <string name="setup_language_text">The language of the menus and, where they have it, of the apps.</string>
+    <string name="setup_language_other">Other languages…</string>
+    <string name="setup_network">Network</string>
+    <string name="setup_network_text">Connect a network cable or choose a Wi-Fi network. The 5 GHz band is the better one for video.</string>
+    <string name="setup_wifi">Choose a Wi-Fi network</string>
+    <string name="setup_wifi_text">Opens the network settings; BACK returns here</string>
+    <string name="setup_network_none">Not connected yet</string>
+    <string name="setup_network_cable">Connected by cable</string>
+    <string name="setup_network_wifi">Connected over Wi-Fi</string>
+    <string name="setup_time">Time zone</string>
+    <string name="setup_time_text">The clock sets itself from the internet; the box only needs to know where it is.</string>
+    <string name="setup_time_now">Now %1$s, %2$s</string>
+    <string name="setup_time_other">Other time zones…</string>
+    <string name="setup_apps">Apps</string>
+    <string name="setup_apps_text">These are on the image. Turn on the ones you want; the rest can be installed any time in Edge1 Tools.</string>
+    <string name="setup_apps_reading">Reading the list…</string>
+    <string name="setup_apps_none">Everything is installed already.</string>
+    <string name="setup_apps_install">Install (%1$d)</string>
+    <string name="setup_done">All set</string>
+    <string name="setup_done_text">Apps you chose are being installed and appear on the home screen one by one.\n\nHold OK on an app to move, hide or remove it. Clock modes, sound and the choice of another launcher are in Edge1 Tools.</string>
+    <string name="install_new">Installing on the %1$s</string>
+    <string name="install_update">Updating the system on the %1$s</string>
+    <string name="install_new_wait">In %2$s s everything on the %1$s will be erased and this system copied there. To call it off, press the button or cut the power before that.</string>
+    <string name="install_update_wait">In %2$s s the system on the %1$s will be replaced with this card\'s version. Apps and settings stay.</string>
+    <string name="install_copying">Copying. It takes several minutes: do not cut the power.</string>
+    <string name="install_done">Done</string>
+    <string name="install_done_emmc">The box is turning itself off. Take the card out and switch it on again.</string>
+    <string name="install_done_nvme">The box is restarting, from the SSD now. Leave the card in: it starts the kernel.</string>
+    <string name="install_failed">It did not work</string>
+    <string name="install_failed_text">Error %1$s. The box still runs from the card; what went wrong is in edge1-install.log on it.</string>
+    <string name="install_cancelled">Called off</string>
+    <string name="install_cancelled_text">Nothing was written. The card will not ask again.</string>
+    <string name="close">Close</string>
+    <string-array name="setup_zones">
+        <item>Kaliningrad</item>
+        <item>Moscow</item>
+        <item>Samara</item>
+        <item>Yekaterinburg</item>
+        <item>Omsk</item>
+        <item>Krasnoyarsk, Novosibirsk</item>
+        <item>Irkutsk</item>
+        <item>Yakutsk</item>
+        <item>Vladivostok</item>
+        <item>Magadan, Sakhalin</item>
+        <item>Kamchatka</item>
+    </string-array>
 </resources>

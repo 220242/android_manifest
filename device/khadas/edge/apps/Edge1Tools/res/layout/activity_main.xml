@@ -116,6 +116,23 @@
             <include android:id="@+id/row_power_off" layout="@layout/row_nav" />
         </LinearLayout>
 
+        <!-- What runs, and from where; installing it elsewhere, starting over -->
+        <LinearLayout style="@style/Edge1.Card">
+            <TextView
+                style="@style/Edge1.CardTitle"
+                android:drawableStart="@drawable/ic_info"
+                android:text="@string/about_title" />
+            <TextView
+                android:id="@+id/about"
+                style="@style/Text.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+            <include android:id="@+id/row_update" layout="@layout/row_nav" />
+            <include android:id="@+id/row_install" layout="@layout/row_nav" />
+            <include android:id="@+id/row_setup" layout="@layout/row_nav" />
+            <include android:id="@+id/row_reset" layout="@layout/row_nav" />
+        </LinearLayout>
+
         <!-- Logs on the card (debuggable builds that boot from it) -->
         <LinearLayout
             android:id="@+id/card_logs"

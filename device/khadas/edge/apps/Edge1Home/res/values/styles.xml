@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The colours of Edge1 Tools (apps/Edge1Tools/res/values/colors.xml). -->
+<resources>
+    <color name="surface">#FF111318</color>
+    <color name="surface_top">#FF1C2433</color>
+    <color name="container">#FF282A2F</color>
+    <color name="container_top">#FF33415C</color>
+    <color name="on_surface">#FFE2E2E9</color>
+    <color name="on_surface_variant">#FFC4C6D0</color>
+    <color name="primary">#FFAAC7FF</color>
+    <color name="on_primary">#FF0A305F</color>
+    <color name="focus_ring">#FFD6E3FF</color>
+
+    <dimen name="margin_h">48dp</dimen>
+    <dimen name="margin_v">27dp</dimen>
+    <dimen name="gap">16dp</dimen>
+    <dimen name="corner">12dp</dimen>
+
+    <style name="Theme.Home" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/background</item>
+        <item name="android:colorAccent">@color/primary</item>
+        <item name="android:colorPrimary">@color/primary</item>
+        <item name="android:textColorPrimary">@color/on_surface</item>
+        <item name="android:textColorSecondary">@color/on_surface_variant</item>
+        <item name="android:defaultFocusHighlightEnabled">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <style name="Pill">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">44dp</item>
+        <item name="android:layout_marginStart">12dp</item>
+        <item name="android:background">@drawable/pill</item>
+        <item name="android:clickable">true</item>
+        <item name="android:drawablePadding">10dp</item>
+        <item name="android:drawableTint">@color/pill_text</item>
+        <item name="android:focusable">true</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingStart">18dp</item>
+        <item name="android:paddingEnd">20dp</item>
+        <item name="android:textColor">@color/pill_text</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+</resources>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gives a tile its outline: rounded corners to clip to and to cast the shadow. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <corners android:radius="@dimen/corner" />
+    <solid android:color="@color/container" />
+</shape>

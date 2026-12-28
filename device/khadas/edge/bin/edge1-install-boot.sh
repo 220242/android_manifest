@@ -3,7 +3,7 @@
 # Khadas Edge1 - the installer card: copy the system this card has just booted onto
 # the eMMC or the M.2 NVMe, without a PC and without adb.
 #
-#   edge1-install-boot.sh <emmc|nvme>
+#   edge1-install-boot.sh <emmc|nvme|emmc-update|nvme-update>
 #
 # Started by init.edge1.rc once the boot has completed, when boot.scr saw
 # "install=emmc" or "install=nvme" in the card's edge1-options.txt and passed it as
@@ -12,6 +12,9 @@
 # typed into the file on a PC. The copy itself is edge1-install-internal.sh's - the
 # same as "adb shell sh /vendor/bin/edge1-install-internal.sh emmc" - this script
 # is what runs it unattended:
+#
+# "-update" puts this card's system over the one already on that disk and keeps its
+# apps and settings (edge1-install-internal.sh --update).
 #
 #   1. a minute's warning on the screen: everything on the target disk goes;
 #   2. the line in the card's edge1-options.txt is commented out BEFORE anything is
@@ -25,7 +28,10 @@
 # A failure leaves the system running from the card, says so on the screen and in
 # edge1-install.log. Nothing on the card is touched apart from that file and the log.
 
-T="${1:-none}"
+REQ="${1:-none}"
+T="${REQ%-update}"
+UPDATE=
+[ "$REQ" = "$T" ] || UPDATE=--update
 MNT=/mnt/vendor/edge1-bootfs
 DEV=/dev/block/by-name/bootfs
 OPTS=$MNT/edge1-options.txt
@@ -39,6 +45,13 @@ case "$T" in
     *) exit 0 ;;
 esac
 
+WHAT="установка на"
+WARN="всё содержимое $NAME будет стёрто, и на него установится эта система с карты"
+if [ -n "$UPDATE" ]; then
+    WHAT="обновление"
+    WARN="система на $NAME обновится до версии с этой карты. Приложения и настройки останутся"
+fi
+
 kmsg() { echo "edge1-install: $*" > /dev/kmsg; }
 log() {
     kmsg "$*"
@@ -47,9 +60,17 @@ log() {
 # The screen. Android TV has no status bar, but the notification is in the
 # launcher's notification panel and stays there; best effort either way.
 notify() {
-    cmd notification post -S bigtext -t "Edge1: установка на $NAME" edge1_install "$1" \
+    cmd notification post -S bigtext -t "Edge1: $WHAT $NAME" edge1_install "$1" \
         > /dev/null 2>&1
 }
+
+# Edge1 Tools' screen (InstallActivity), which shows this property and has the button
+# that calls it off. Best effort too: without it the installer works as before.
+state() { setprop sys.edge1.install "$1:$REQ"; }
+cancelled() { [ "$(getprop sys.edge1.install_cancel)" = 1 ]; }
+setprop sys.edge1.install_cancel 0
+state "wait:$WAIT_S"
+am start -n org.edge1.tools/.InstallActivity > /dev/null 2>&1
 
 # The card's FAT: edge1-bootwatch mounts it on a userdebug build, and is stopped
 # first - it streams logcat into it, and the partition is about to be copied byte
@@ -61,15 +82,20 @@ if ! grep -q " $MNT " /proc/mounts; then
     mount -t vfat -o rw,noatime "$DEV" "$MNT" || kmsg "cannot mount $DEV"
 fi
 mount -o remount,rw "$MNT" 2> /dev/null
+# The bootwatch may have been stopped before it could note that this boot completed
+# (edge1-try.txt, flash/boot.cmd), and the file is about to be copied.
+[ "$(getprop ro.boot.edge1.safe)" = 1 ] || [ ! -f "$MNT/edge1-try.txt" ] \
+    || echo edge1_try=0 > "$MNT/edge1-try.txt"
 
-log "install to $T requested (androidboot.edge1.install=$T)"
+log "install to $T requested (androidboot.edge1.install=$REQ)"
 
 # 1. The warning.
 i=$WAIT_S
-while [ "$i" -gt 0 ]; do
-    notify "Через $i с всё содержимое $NAME будет стёрто, и на него установится эта система с карты. Отменить: выключите питание, на ПК закомментируйте строку install= в edge1-options.txt на карте."
-    sleep 10
-    i=$((i - 10))
+while [ "$i" -gt 0 ] && ! cancelled; do
+    [ $((i % 10)) != 0 ] || notify "Через $i с $WARN. Отменить: кнопка на экране, или выключите питание и на ПК закомментируйте строку install= в edge1-options.txt на карте."
+    state "wait:$i"
+    sleep 1
+    i=$((i - 1))
 done
 
 # 2. Not again on the next boot, whatever happens below.
@@ -77,13 +103,21 @@ if [ -f "$OPTS" ]; then
     sed -i 's/^install=/#install=/' "$OPTS" && log "install= commented out in edge1-options.txt"
 fi
 sync
+if cancelled; then
+    log "called off on the screen; nothing written"
+    setprop sys.edge1.install cancelled
+    setprop ctl.start edge1_bootwatch
+    exit 0
+fi
+state "copy:"
 mount -o remount,ro "$MNT" 2> /dev/null || log "could not remount $MNT read-only; copying anyway"
 
 # 3. The copy. Its output goes to /data first: the card's FAT is read-only now,
 # and is itself one of the partitions being copied.
-notify "Идёт установка на $NAME. Не выключайте плату: копирование занимает несколько минут."
-kmsg "running edge1-install-internal.sh $T --yes"
-sh /vendor/bin/edge1-install-internal.sh "$T" --yes > "$OUT" 2>&1
+notify "Идёт $WHAT $NAME. Не выключайте плату: копирование занимает несколько минут."
+kmsg "running edge1-install-internal.sh $T --yes $UPDATE"
+# shellcheck disable=SC2086  # empty or one word
+sh /vendor/bin/edge1-install-internal.sh "$T" --yes $UPDATE > "$OUT" 2>&1
 rc=$?
 
 mount -o remount,rw "$MNT" 2> /dev/null
@@ -91,13 +125,15 @@ cat "$OUT" >> "$LOG" 2> /dev/null
 log "edge1-install-internal.sh $T exited $rc"
 
 if [ "$rc" != 0 ]; then
+    setprop sys.edge1.install "failed:$rc"
     why="$(grep '^error:' "$OUT" | tail -1)"
-    notify "Установка на $NAME не удалась: ${why:-код $rc}. Система работает с карты; подробности в edge1-install.log на карте."
+    notify "Не удалось ($WHAT $NAME): ${why:-код $rc}. Система работает с карты; подробности в edge1-install.log на карте."
     sync
     exit 1
 fi
 
 # 4.
+state "done:"
 if [ "$T" = nvme ]; then
     # The line keeps the file's CRLF if Notepad gave it one.
     cr=""
@@ -107,13 +143,13 @@ if [ "$T" = nvme ]; then
         "$cr" "$cr" "$cr" >> "$OPTS"
     log "system=nvme added to edge1-options.txt; rebooting"
     sync
-    notify "Установлено на $NAME. Перезагрузка: ядро грузится с этой карты, система - с SSD. Карту не вынимайте."
+    notify "Готово: $WHAT $NAME. Перезагрузка: ядро грузится с этой карты, система - с SSD. Карту не вынимайте."
     sleep 15
     setprop sys.powerctl reboot
 else
     log "done; powering off"
     sync
-    notify "Установлено на eMMC. Плата сейчас выключится: выньте карту и включите её снова."
+    notify "Готово: $WHAT eMMC. Плата сейчас выключится: выньте карту и включите её снова."
     sleep 15
     setprop sys.powerctl shutdown
 fi

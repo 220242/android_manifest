@@ -87,7 +87,7 @@
     <!-- Power -->
     <string name="power_title">Питание</string>
     <string name="power_restart">Перезагрузить</string>
-    <string name="power_restart_text">Android запустится заново, с карты.</string>
+    <string name="power_restart_text">Android запустится заново.</string>
     <string name="power_restart_title">Перезагрузить сейчас?</string>
     <string name="power_restart_confirm">Открытые приложения закроются, приставка запустится заново примерно за две минуты.</string>
     <string name="power_restart_do">Перезагрузить</string>
@@ -96,4 +96,84 @@
     <string name="power_off_title">Выключить сейчас?</string>
     <string name="power_off_confirm">Плата выключится полностью. Пульт и геймпад её не разбудят - нажмите кнопку POWER на плате или переподключите питание.</string>
     <string name="power_off_do">Выключить</string>
+
+    <!-- This box, the installer and its screen, the first-run setup -->
+    <string name="about_title">О приставке</string>
+    <string name="about_version">Версия %1$s, собрана %2$s</string>
+    <string name="about_android">Android %1$s, ядро %2$s</string>
+    <string name="about_card">Работает с карты памяти</string>
+    <string name="about_emmc">Работает со встроенной памяти (eMMC)</string>
+    <string name="about_nvme">Работает с SSD</string>
+    <string name="about_enforcing">SELinux: строгий режим</string>
+    <string name="about_permissive">SELinux: разрешающий режим</string>
+    <string name="about_safe">Безопасная загрузка: две загрузки подряд не завершились, поэтому SELinux сейчас в разрешающем режиме. Пришлите логи с карты; чтобы вернуть обычный режим, удалите с неё edge1-try.txt.</string>
+    <string name="install_row_update">Обновить систему на eMMC</string>
+    <string name="install_row_update_text">Ставит версию с этой карты поверх той, что уже там. Приложения и настройки остаются.</string>
+    <string name="install_row_new">Установить на eMMC</string>
+    <string name="install_row_new_text">Копирует систему во встроенную память, чтобы работать без карты. Всё, что там есть, стирается.</string>
+    <string name="install_ask_update">Приставка перезагрузится и обновит систему на eMMC. Это займёт несколько минут, потом она выключится. Не отключайте питание.</string>
+    <string name="install_ask_new">ВСЁ содержимое eMMC будет стёрто, в том числе другая система. Приставка перезагрузится, за несколько минут скопирует себя туда и выключится. Не отключайте питание.</string>
+    <string name="install_start">Перезагрузить и установить</string>
+    <string name="install_no_card">Не удалось записать запрос на карту: %1$s</string>
+    <string name="reset_row">Сброс к заводским настройкам</string>
+    <string name="reset_row_text">Удаляет приложения, аккаунты и настройки. Приставка запустится как новая.</string>
+    <string name="reset_ask">Все приложения, аккаунты и настройки будут удалены, приставка перезагрузится и начнёт с первой настройки. Отменить это нельзя.</string>
+    <string name="reset_do">Удалить всё</string>
+    <string name="setup_row">Пройти первую настройку заново</string>
+    <string name="setup_row_text">Пульт, язык, сеть, часовой пояс, приложения</string>
+    <string name="setup_count">Шаг %1$d из %2$d</string>
+    <string name="setup_next">Далее</string>
+    <string name="setup_skip">Пропустить настройку</string>
+    <string name="setup_finish">Начать</string>
+    <string name="setup_remote">Подключите пульт</string>
+    <string name="setup_remote_text">Переведите Bluetooth-пульт в режим сопряжения: обычно нужно несколько секунд держать «Домой» и «Назад» (или OK и «Назад»), пока не замигает огонёк. Подойдут и USB-клавиатура или геймпад: просто подключите их.</string>
+    <string name="setup_remote_search">Найти пульт</string>
+    <string name="setup_remote_search_text">Поиск начнётся сам через несколько секунд</string>
+    <string name="setup_language">Язык</string>
+    <string name="setup_language_text">Язык меню и тех приложений, где он есть.</string>
+    <string name="setup_language_other">Другие языки…</string>
+    <string name="setup_network">Сеть</string>
+    <string name="setup_network_text">Подключите сетевой кабель или выберите сеть Wi-Fi. Для видео лучше диапазон 5 ГГц.</string>
+    <string name="setup_wifi">Выбрать сеть Wi-Fi</string>
+    <string name="setup_wifi_text">Откроются настройки сети, кнопка «Назад» вернёт сюда</string>
+    <string name="setup_network_none">Пока не подключено</string>
+    <string name="setup_network_cable">Подключено по кабелю</string>
+    <string name="setup_network_wifi">Подключено по Wi-Fi</string>
+    <string name="setup_time">Часовой пояс</string>
+    <string name="setup_time_text">Часы ставятся сами по интернету, приставке нужно знать только, где она.</string>
+    <string name="setup_time_now">Сейчас %1$s, %2$s</string>
+    <string name="setup_time_other">Другие часовые пояса…</string>
+    <string name="setup_apps">Приложения</string>
+    <string name="setup_apps_text">Они уже есть в образе. Включите нужные, остальные можно поставить позже в Edge1 Tools.</string>
+    <string name="setup_apps_reading">Читаю список…</string>
+    <string name="setup_apps_none">Всё уже установлено.</string>
+    <string name="setup_apps_install">Установить (%1$d)</string>
+    <string name="setup_done">Готово</string>
+    <string name="setup_done_text">Выбранные приложения устанавливаются и по одному появятся на главном экране.\n\nУдерживайте OK на приложении, чтобы переместить, скрыть или удалить его. Режимы частот, звук и выбор другого лаунчера находятся в Edge1 Tools.</string>
+    <string name="install_new">Установка на %1$s</string>
+    <string name="install_update">Обновление системы на %1$s</string>
+    <string name="install_new_wait">Через %2$s с всё содержимое %1$s будет стёрто, и туда скопируется эта система. Отменить можно кнопкой или отключив питание до этого момента.</string>
+    <string name="install_update_wait">Через %2$s с система на %1$s обновится до версии с этой карты. Приложения и настройки останутся.</string>
+    <string name="install_copying">Идёт копирование. Это займёт несколько минут, не отключайте питание.</string>
+    <string name="install_done">Готово</string>
+    <string name="install_done_emmc">Приставка выключается. Выньте карту и включите её снова.</string>
+    <string name="install_done_nvme">Приставка перезагружается, теперь с SSD. Карту не вынимайте: с неё запускается ядро.</string>
+    <string name="install_failed">Не получилось</string>
+    <string name="install_failed_text">Ошибка %1$s. Приставка по-прежнему работает с карты, подробности на ней в edge1-install.log.</string>
+    <string name="install_cancelled">Отменено</string>
+    <string name="install_cancelled_text">Ничего не записано. Больше карта об этом не спросит.</string>
+    <string name="close">Закрыть</string>
+    <string-array name="setup_zones">
+        <item>Калининград</item>
+        <item>Москва</item>
+        <item>Самара</item>
+        <item>Екатеринбург</item>
+        <item>Омск</item>
+        <item>Красноярск, Новосибирск</item>
+        <item>Иркутск</item>
+        <item>Якутск</item>
+        <item>Владивосток</item>
+        <item>Магадан, Сахалин</item>
+        <item>Камчатка</item>
+    </string-array>
 </resources>

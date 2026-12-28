@@ -225,21 +225,37 @@ computes a digest. dm-verity is still set up from vbmeta; what is skipped is the
 attestation no bootloader in this chain can provide. Real AVB (`avb verify` in U-Boot)
 is open work.
 
-On a **userdebug** build three more, for bring-up without a UART:
+On a **userdebug** build, for bring-up without a UART:
 
 | | |
 |---|---|
-| `console=tty0` | the kernel log on HDMI (fbcon over DRM); `ttyS2` stays `/dev/console` |
 | `androidboot.init_fatal_panic=true` | a fatal init error panics instead of rebooting (`init/reboot_utils.cpp:50-57`), so the reason stays on screen |
-| `androidboot.selinux=permissive` | a new port's first SELinux denial does not stop boot; init honours it only on non-user builds (`init/selinux.cpp:98-108`) |
+
+### Quiet, enforcing, and back
+
+From card 33 on (not yet run on the board) `boot.scr` decides two things that used to be
+fixed in the command line:
+
+| edge1-options.txt | |
+|---|---|
+| nothing | the logo on HDMI, SELinux enforcing |
+| `bootlog=1` | `console=tty0`: the kernel log on HDMI (fbcon over DRM); `ttyS2` stays `/dev/console` |
+| `selinux=permissive` | `androidboot.selinux=permissive`; init honours it only on non-user builds (`init/selinux.cpp:98-108`) |
+
+And it goes back by itself. A userdebug card counts, in `edge1-try.txt` on EDGE1BOOT, the
+boots that were started; `edge1-bootwatch` clears the count when one completes. After two
+in a row that did not, the next is a **safe boot**: permissive, with the kernel log on the
+screen, and every one after it too until `edge1-try.txt` is deleted. Edge1 Tools says so
+under "This box", `build/edge1-logcheck.py` as "SELinux: FAIL". `reset=1` in the options
+wipes apps and settings once, for a system that does not get as far as Settings.
 
 ## Watching it boot
 
 What the screen shows on a userdebug card, in order:
 
-1. **Path A**: nothing from U-Boot (Armbian's has no video), then kernel text.
-   **Path B**: `U-Boot 2026.07`, the banner, then kernel text.
-2. Kernel messages scrolling (`console=tty0`).
+1. **Path A**: nothing from U-Boot (Armbian's has no video), then the logo.
+   **Path B**: `U-Boot 2026.07`, the banner, then the logo.
+2. The logo; or kernel messages scrolling, with `bootlog=1` or in a safe boot.
 3. Either the Android boot animation, or a kernel panic that stays on screen. A panic
    whose last lines mention `first_stage_mount`, `fs_mgr` or `avb` is the part of this
    document that failed; photograph it.

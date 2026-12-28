@@ -17,5 +17,4 @@ userdebug_or_eng(`
   dontaudit edge1_bootwatch self:{ capability capability2 } *;
   dontaudit edge1_bootwatch { service_manager_type }:service_manager *;
   dontaudit edge1_bootwatch domain:binder *;
-  dontaudit domain edge1_bootwatch:{ fd fifo_file } *;
 ')

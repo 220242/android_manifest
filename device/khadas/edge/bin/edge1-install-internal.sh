@@ -2,7 +2,7 @@
 #
 # Khadas Edge1 - install the running SD card onto the eMMC or the M.2 NVMe.
 #
-#   sh /vendor/bin/edge1-install-internal.sh <emmc|nvme> [--yes]
+#   sh /vendor/bin/edge1-install-internal.sh <emmc|nvme> [--yes] [--update]
 #                                             [--with-bootloader|--keep-bootloader]
 #
 # Run it on the board, as root, from the Android that is running off the card:
@@ -70,6 +70,19 @@
 #                      touched by repartitioning either.
 #
 # --with-bootloader and --keep-bootloader override the choice.
+#
+# ---------------------------------------------------------------------------
+# --update: a newer build over an installed one, apps and settings kept
+#
+# Only the partitions that have an image are copied - bootfs, boot, recovery,
+# vbmeta, super - and misc, metadata and userdata are left as they are. That is what
+# an OTA does to /data too: none, Android migrates it on the next boot. The table is
+# not rewritten; it has to be this layout already, name for name and sector for
+# sector, or nothing is written. The bootloader stays unless --with-bootloader.
+#
+# bootfs brings the card's edge1-options.txt with it. An installed build signed with
+# other keys than this one would not start on the old /data: reset=1 in that file
+# wipes it (bin/edge1-reset.sh).
 # ---------------------------------------------------------------------------
 
 set -u
@@ -92,11 +105,13 @@ die() { echo "error: $*" >&2; exit 1; }
 
 TARGET="${1:-}"
 ASSUME_YES=0
+UPDATE=0
 BOOTLOADER=auto
 [ $# -gt 0 ] && shift
 for arg in "$@"; do
     case "$arg" in
         --yes)             ASSUME_YES=1 ;;
+        --update)          UPDATE=1 ;;
         --with-bootloader) BOOTLOADER=copy ;;
         --keep-bootloader) BOOTLOADER=keep ;;
         *) echo "unknown option: $arg" >&2; TARGET= ;;
@@ -105,7 +120,7 @@ done
 
 case "$TARGET" in
     emmc|nvme) ;;
-    *) echo "usage: $0 <emmc|nvme> [--yes] [--with-bootloader|--keep-bootloader]" >&2; exit 1 ;;
+    *) echo "usage: $0 <emmc|nvme> [--yes] [--update] [--with-bootloader|--keep-bootloader]" >&2; exit 1 ;;
 esac
 
 [ "$(id -u)" = "0" ] || die "must run as root (adb root, or su)"
@@ -210,12 +225,39 @@ CARD_UB="$(dd if="$SRC_DISK" bs=512 skip=16384 count=4096 2>/dev/null \
            | strings 2>/dev/null | grep '^U-Boot 20' | head -1)"
 UB_PROVEN=0
 case "$CARD_UB" in "U-Boot $RUNNING_UB "*) [ -n "$RUNNING_UB" ] && UB_PROVEN=1 ;; esac
-if [ "$TARGET" = emmc ] && [ "$BOOTLOADER" = auto ]; then
+if [ "$UPDATE" = 1 ] && [ "$BOOTLOADER" = auto ]; then
+    BOOTLOADER=keep
+elif [ "$TARGET" = emmc ] && [ "$BOOTLOADER" = auto ]; then
     if [ "$UB_PROVEN" = 1 ]; then BOOTLOADER=copy; else BOOTLOADER=keep; fi
 fi
 
+# ---------------------------------------------------------------------------
+# An update goes only over this very layout: each partition's number, name, first
+# sector and - all but the last, which fills the disk - size.
+# ---------------------------------------------------------------------------
+if [ "$UPDATE" = 1 ]; then
+    n=1
+    start=$FIRST_PART_MIB
+    while IFS="$(printf '\t')" read -r name size image; do
+        case "$name" in ''|\#*) continue ;; esac
+        got="$(sgdisk --info="$n" "$DEV" 2>/dev/null)"
+        echo "$got" | grep -q "^Partition name: '$name'" \
+            && echo "$got" | grep -q "^First sector: $(( start * 2048 )) " \
+            || die "$DEV has no installed system of this layout (partition $n is not $name). \
+Install instead of updating; that erases the disk"
+        if [ "$size" != rest ]; then
+            echo "$got" | grep -q "^Partition size: $(( size * 2048 )) sectors" \
+                || die "$name on $DEV is not ${size}MiB; install instead of updating, that erases the disk"
+            start=$(( start + size ))
+        fi
+        n=$(( n + 1 ))
+    done < "$LAYOUT"
+fi
+
+WHAT="Install the running system onto"
+[ "$UPDATE" = 1 ] && WHAT="Update the system on"
 echo "=========================================================================="
-echo "  Install the running system onto the $TARGET"
+echo "  $WHAT the $TARGET"
 echo "=========================================================================="
 echo "  from:   $SRC_DISK  (running system)"
 echo "  to:     $DEV  (${DEV_MIB}MiB)"
@@ -225,7 +267,8 @@ start=$FIRST_PART_MIB
 while IFS="$(printf '\t')" read -r name size image; do
     case "$name" in ''|\#*) continue ;; esac
     if [ "$size" = rest ]; then size=$REST_MIB; fi
-    if [ "$image" = "-" ]; then src="(left empty, Android formats it)"
+    if [ "$image" = "-" ] && [ "$UPDATE" = 1 ]; then src="(kept)"
+    elif [ "$image" = "-" ]; then src="(left empty, Android formats it)"
     else src="/dev/block/by-name/$name"; fi
     printf '  %-12s %7sMiB  %s\n' "$name" "$size" "$src"
 done < "$LAYOUT"
@@ -250,7 +293,8 @@ else
     fi
 fi
 echo
-echo "  EVERYTHING ON $DEV WILL BE LOST."
+if [ "$UPDATE" = 1 ]; then echo "  Apps, accounts and settings on $DEV are kept."
+else echo "  EVERYTHING ON $DEV WILL BE LOST."; fi
 echo
 
 if [ "$ASSUME_YES" != "1" ]; then
@@ -267,6 +311,7 @@ fi
 # re-reads the table, which is a race, and the offsets are already known exactly
 # because this script just laid them out. One less thing to wait for.
 # ---------------------------------------------------------------------------
+if [ "$UPDATE" != 1 ]; then
 echo "==> partition table"
 # Twice if need be: on a damaged GPT sgdisk clears it and still exits non-zero.
 sgdisk --zap-all "$DEV" >/dev/null 2>&1 || sgdisk --zap-all "$DEV" >/dev/null 2>&1 \
@@ -285,6 +330,7 @@ while IFS="$(printf '\t')" read -r name size image; do
     fi
     n=$(( n + 1 ))
 done < "$LAYOUT"
+fi
 
 if [ "$TARGET" = emmc ] && [ "$BOOTLOADER" = copy ]; then
     # Sectors 64 up to the first partition, straight off the running disk. That
@@ -311,6 +357,8 @@ while IFS="$(printf '\t')" read -r name size image; do
         else
             echo "    $name: no $src on the running system, skipped" >&2
         fi
+    elif [ "$UPDATE" = 1 ]; then
+        printf '    %-12s kept\n' "$name"
     else
         wipe=$size
         [ "$wipe" -le "$WIPE_MAX_MIB" ] || wipe=$WIPE_MAX_MIB

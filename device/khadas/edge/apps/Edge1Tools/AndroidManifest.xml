@@ -20,6 +20,15 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.MANAGE_ROLE_HOLDERS" />
     <uses-permission android:name="android.permission.REBOOT" />
+    <!-- The factory reset, as Settings asks for one. -->
+    <uses-permission android:name="android.permission.MASTER_CLEAR" />
+    <!-- SetupActivity and Defaults. -->
+    <uses-permission android:name="android.permission.CHANGE_CONFIGURATION" />
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <uses-permission android:name="android.permission.SET_TIME_ZONE" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <!-- HdmiAudio: connects the audio HAL's "HDMI Out". -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_ROUTING" />
 
@@ -54,6 +63,21 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- The first-run setup (BootReceiver opens it). -->
+        <activity
+            android:name=".SetupActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation"
+            android:launchMode="singleTop"
+            android:taskAffinity="org.edge1.tools.setup"
+            android:exported="false" />
+
+        <!-- The installer card's screen: "am start" by edge1-install-boot.sh. -->
+        <activity
+            android:name=".InstallActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation"
+            android:launchMode="singleInstance"
+            android:exported="false" />
 
         <service
             android:name=".HudService"

@@ -165,10 +165,13 @@ before `m`:
 `console=ttyS2,1500000n8`, `androidboot.hardware=edge1`, `firmware_class.path`, and
 `androidboot.verifiedbootstate=orange`, without which the `avb` mounts in the fstab refuse
 to proceed with no vbmeta digest from the bootloader. A userdebug build adds
-`console=tty0` — the kernel log on HDMI through fbcon, which the fragment states
-explicitly (`CONFIG_VT`, `CONFIG_VT_CONSOLE`, `CONFIG_FRAMEBUFFER_CONSOLE`) rather than
-trusting to defaults — plus `androidboot.init_fatal_panic=true`,
-`androidboot.selinux=permissive` and `panic=20`.
+`androidboot.init_fatal_panic=true` and `panic=20`.
+
+What the screen shows is the boot script's choice, since card 33: the logo
+(`kernel/logo.ppm.gz`, put into the kernel by `build-kernel.sh`, drawn by
+`build/dev/make-logo.py`), or with `bootlog=1` in edge1-options.txt `console=tty0`, the
+kernel log on HDMI through fbcon. `androidboot.selinux=permissive` is its choice too
+([`BOOT.md`](BOOT.md#quiet-enforcing-and-back)).
 
 Without a UART, two more things carry the kernel's state off the board, both added to
 the dtb by `build-kernel.sh` in its staged copy (the kernel tree is not touched):

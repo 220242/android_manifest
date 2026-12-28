@@ -1,0 +1,40 @@
+# What six boots of card 30 were still denied in permissive mode (2026-10-11 logs),
+# apart from Bluetooth's (mac_permissions.xml has those) and the bootwatch's.
+
+# FFmpeg's libudev-zero lists every device in /sys/dev/char and /sys/dev/block, and
+# reads each one's uevent file to find the decoders. mediacodec.te has plain sysfs;
+# these are the devices with labels of their own.
+r_dir_file(mediacodec, sysfs_dm)
+r_dir_file(mediacodec, sysfs_loop)
+r_dir_file(mediacodec, sysfs_mmc_host)
+allow mediacodec sysfs_zram_uevent:file r_file_perms;
+# The codec library asks for unlabelled properties nobody has set; the vendor may not
+# read those, and "not set" is the answer it needs.
+dontaudit mediacodec default_prop:file { getattr map open read };
+
+# Shared memory again (memfd.te): a codec's input is an app's memfd, and an app maps
+# the fast message queue of a vendor service, whose memfd is plain tmpfs.
+allow { mediacodec mediaswcodec } appdomain_tmpfs:file { getattr map read write };
+allow { appdomain -isolated_app_all } tmpfs:file { getattr map read write };
+
+# The HWC, Mesa and minigbm libraries look for debugging properties under "vendor."
+# in every process that draws. The platform hides the read; the rest is the same
+# lookup, and nothing sets them.
+dontaudit { appdomain bootanim surfaceflinger system_server } vendor_default_prop:file { getattr map open read };
+
+# init prepares ftrace instances this kernel does not have.
+dontaudit init { debugfs_bootreceiver_tracing debugfs_wifi_tracing }:dir { write add_name };
+
+# Files its own dexopt leaves in the app's folder; the app only talks to a secure
+# element, and the board has none.
+dontaudit secure_element system_data_file:dir { write add_name remove_name };
+dontaudit secure_element system_data_file:file { create open write rename unlink };
+
+# The logs and the installer card on an enforcing userdebug build: what they start
+# ("dumpsys", "cmd notification", "logcat") hands its output pipe to the service that
+# writes the answer, so every service needs it.
+userdebug_or_eng(`
+  allow domain { edge1_bootwatch edge1_install }:fd use;
+  allow domain { edge1_bootwatch edge1_install }:fifo_file { getattr read write append };
+  allow { system_server surfaceflinger audioserver servicemanager bluetooth } { edge1_bootwatch edge1_install }:binder { call transfer };
+')

@@ -23,11 +23,17 @@ set -euo pipefail
 readonly TREE="${1:?usage: apply-patches.sh <tree-dir>}"
 readonly PATCHES="$TREE/device/khadas/edge/patches"
 
-[[ -d "$PATCHES" ]] || exit 0
+# The projects patched so far, one path a line: one whose patches are all gone from the
+# set has no directory under patches/ any more, and is reverted because it is in here.
+readonly LIST="$TREE/.edge1-patched"
 
 # Every directory under patches/ that holds .patch files is a project path.
-while IFS= read -r dir; do
-    rel="${dir#"$PATCHES"/}"
+projects="$( { [[ ! -d "$PATCHES" ]] || find "$PATCHES" -name '*.patch' -printf '%P\n' | sed 's|/[^/]*$||'
+               [[ ! -f "$LIST" ]] || cat "$LIST"; } | sort -u)"
+[[ -n "$projects" ]] || exit 0
+
+while IFS= read -r rel; do
+    dir="$PATCHES/$rel"
     project="$TREE/$rel"
     if ! git -C "$project" rev-parse --git-dir > /dev/null 2>&1; then
         echo "apply-patches: $rel is not in the tree (not synced?); its patches are skipped"
@@ -35,7 +41,8 @@ while IFS= read -r dir; do
     fi
     applied="$project/.edge1-patches"
     want=() have=()
-    while IFS= read -r p; do want+=("$p"); done < <(find "$dir" -maxdepth 1 -name '*.patch' | sort)
+    [[ -d "$dir" ]] && while IFS= read -r p; do want+=("$p"); done \
+        < <(find "$dir" -maxdepth 1 -name '*.patch' | sort)
     [[ -d "$applied" ]] && while IFS= read -r p; do have+=("$p"); done \
         < <(find "$applied" -maxdepth 1 -name '*.patch' | sort)
 
@@ -48,7 +55,9 @@ while IFS= read -r dir; do
                 && cmp -s "${want[$i]}" "${have[$i]}" || same=0
         done
     fi
-    if (( same )); then
+    if (( same && ${#want[@]} == 0 )); then
+        continue
+    elif (( same )); then
         echo "apply-patches: $rel: ${#want[@]} applied, unchanged"
         continue
     fi
@@ -61,7 +70,7 @@ while IFS= read -r dir; do
             exit 1; }
     done
     rm -rf "$applied"
-    mkdir -p "$applied"
+    (( ${#want[@]} )) && mkdir -p "$applied"
     for p in "${want[@]}"; do
         echo "apply-patches: $rel: applying $(basename "$p")"
         git -C "$project" apply "$p" || {
@@ -69,4 +78,5 @@ while IFS= read -r dir; do
             exit 1; }
         cp "$p" "$applied/"
     done
-done < <(find "$PATCHES" -name '*.patch' -printf '%h\n' | sort -u)
+done <<< "$projects"
+printf '%s\n' "$projects" > "$LIST"

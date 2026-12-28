@@ -16,7 +16,12 @@ import /vendor/etc/init/hw/init.edge1.usb.rc
 # /data/misc/keystore/persistent.sqlite", and apexd, finding no /data/apex,
 # rebooted with "apexd-failed". On the first boot both partitions are blank and
 # mount_all formats them, because the fstab marks them formattable.
+#
+# Before them, the factory reset (bin/edge1-reset.sh): Settings > Reset leaves its
+# request in misc for a recovery that never runs on this boot path. userdata's start
+# is blanked here and mount_all --late formats it, as on a first boot.
 on fs
+    exec - root root -- /vendor/bin/edge1-reset.sh ${ro.boot.edge1.reset:-0}
     mount_all /vendor/etc/fstab.${ro.hardware} --early
 
 on late-fs
@@ -59,7 +64,7 @@ on boot && property:ro.debuggable=1
 # Edge1 Tools' root helper (bin/edge1-ctl.sh): CPU/GPU clock modes and the logs on
 # the card. Started from init.edge1.ctl.rc on /product - a vendor file may not watch
 # the sys.* / persist.sys.* properties the app (system user) sets - and init expands
-# the property into the arguments. The script reads sys.edge1.ctl again when it is
+# the property into the arguments. The script reads vendor.edge1.ctl again when it is
 # done: a request made while it runs starts nothing here.
 service edge1_ctl /vendor/bin/edge1-ctl.sh request ${sys.edge1.ctl:-none}
     user root
@@ -90,6 +95,18 @@ on property:sys.boot_completed=1 && property:ro.boot.edge1.install=emmc
 
 on property:sys.boot_completed=1 && property:ro.boot.edge1.install=nvme
     start edge1_install
+
+# The same card over an installed system, apps and settings kept.
+on property:sys.boot_completed=1 && property:ro.boot.edge1.install=emmc-update
+    start edge1_install
+
+on property:sys.boot_completed=1 && property:ro.boot.edge1.install=nvme-update
+    start edge1_install
+
+# The board's LED: the kernel's heartbeat while Android starts, steady once it is up.
+# (A blinking light under the TV all evening is a development board's habit.)
+on property:sys.boot_completed=1
+    write /sys/class/leds/sys_led/trigger default-on
 
 on early-init
     # Mali-T860 (Midgard) devfreq governor. simple_ondemand is what the

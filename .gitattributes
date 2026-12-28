@@ -8,3 +8,5 @@
 # shipped (brcmfmac4359-sdio.txt has CRLF).
 *.patch -text
 device/khadas/edge/wifi/firmware/** -text
+*.gz binary
+*.zip binary

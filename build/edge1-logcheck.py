@@ -633,6 +633,36 @@ def check_crashes(lc, dmesg):
            "WARN" if crashed else "OK", "crashes", detail)
 
 
+def check_selinux(lc, dmesg):
+    """The mode, whether boot.scr fell back to a safe boot, and what was really denied."""
+    text = [l for l in dmesg if "edge1-bootwatch:" in l or "Kernel command line" in l]
+    if any("safe boot (two boots" in l or "androidboot.edge1.safe=1" in l for l in text):
+        report("FAIL", "SELinux", "a safe boot: two boots before it did not complete. Look at those "
+               "two; the normal mode is back once edge1-try.txt is deleted from the card")
+        return
+    done = [l for l in text if "boot completed, SELinux " in l]
+    if not done:
+        report("--", "SELinux", "no \"boot completed\" line (a build before card 33, or it never completed)")
+        return
+    mode = done[-1].rsplit("SELinux ", 1)[1].strip()
+    if mode != "Enforcing":
+        report("OK", "SELinux", f"{mode}, asked for in edge1-options.txt")
+        return
+    denied = {}
+    for l in dmesg + [msg for _, _, msg in lc]:
+        m = re.search(r"avc: +denied +\{ ([^}]*) \}.*scontext=u:r:(\w+):.*tcontext=u:\w+:(\w+):.*"
+                      r"tclass=(\w+) permissive=0", l)
+        if m:
+            key = f"{m.group(2)} -> {m.group(3)}:{m.group(4)} {{{m.group(1)}}}"
+            denied[key] = denied.get(key, 0) + 1
+    if not denied:
+        report("OK", "SELinux", "enforcing, nothing denied")
+        return
+    top = sorted(denied.items(), key=lambda x: -x[1])
+    report("WARN", "SELinux", f"enforcing, {len(denied)} kind(s) of access denied: "
+           + "; ".join(f"{k} x{n}" for k, n in top[:8]) + ("; ..." if len(top) > 8 else ""))
+
+
 def check_signing(boot):
     path = snapshot(boot, "packages.txt")
     if not path:
@@ -714,6 +744,7 @@ def check_boot(boot):
     check_launcher(lc, boot)
     check_thermal(dmesg)
     check_crashes(lc, dmesg)
+    check_selinux(lc, dmesg)
     check_signing(boot)
 
 

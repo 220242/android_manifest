@@ -86,7 +86,7 @@ final class Perf {
         request("perf:" + v);
     }
 
-    /** One request to edge1-ctl: "perf:...", "logs-off", "logs-on", "logs-clear". */
+    /** One request to edge1-ctl: "perf:...", "logs-off", "logs-on", "logs-clear", "install-...". */
     static void request(String what) {
         SystemProperties.set("sys.edge1.ctl", SystemClock.elapsedRealtime() + ":" + what);
     }
@@ -98,6 +98,16 @@ final class Perf {
      */
     static String cardLogs() {
         return SystemProperties.get("sys.edge1.logs", "");
+    }
+
+    /** Where this system runs from, by edge1-bootwatch: "card", "emmc", "nvme" or "". */
+    static String medium() {
+        return SystemProperties.get("sys.edge1.medium", "");
+    }
+
+    /** boot.scr gave up on the usual settings after two boots that did not complete. */
+    static boolean safeBoot() {
+        return "1".equals(SystemProperties.get("sys.edge1.safe", ""));
     }
 
     static void setLogs(boolean on) {

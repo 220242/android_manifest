@@ -226,8 +226,10 @@ stage_images() {
 
 stage_build() {
     place_device
-    log "building the platform (expect many hours)"
-    "$MANIFEST/build/build.sh" "$TREE" userdebug 2>&1 | tee "$LOGS/platform.log"
+    # userdebug (logs on the card, adb root) unless Start-EdgeBuild.ps1 -Variant user.
+    local variant="${EDGE1_VARIANT:-userdebug}"
+    log "building the platform, $variant (expect many hours)"
+    "$MANIFEST/build/build.sh" "$TREE" "$variant" 2>&1 | tee "$LOGS/platform.log"
     # The flash pack, not update.img: that was Rockchip's format and needed the BSP
     # bootloader and RKTools, neither of which this path uses. build.sh stages the
     # images plus a generated flash-emmc.sh that runs on the board itself.

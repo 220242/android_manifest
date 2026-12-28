@@ -20,6 +20,10 @@ config (generated with `make khadas-edge-v-rk3399_defconfig` on the v2022.07 tag
 It is deliberately smaller than what that U-Boot has: only what the script needs, so a
 new command has to be added here, with its reason, before it can be used.
 
+And no more than 16 words to a command (CONFIG_SYS_MAXARGS, which that config leaves
+at its default): U-Boot answers a longer one with the command's usage text and does
+nothing. It cost cards up to 32 their edge1-boot.log.
+
 Also refused: "a && b || c". U-Boot's hush skips the || branch when the && side fails
 (measured in its sandbox), so that construct never does what it reads as.
 """
@@ -70,19 +74,32 @@ def command_of(statement):
     return words[0].split(".", 1)[0]
 
 
+MAX_WORDS = 16
+
+
+def words_of(statement):
+    """How many words U-Boot counts in a command, its name included."""
+    words = statement.split()
+    while words and words[0] in KEYWORDS:
+        words = words[1:]
+    return len(words)
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     path = sys.argv[1]
     text = open(path, encoding="utf-8").read()
-    bad = []
+    bad, long = [], []
     for stmt in split_statements(text):
         cmd = command_of(stmt)
         if cmd and cmd not in ALLOWED:
             bad.append((cmd, stmt))
+        if words_of(stmt) > MAX_WORDS:
+            long.append(stmt)
     body = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
     trap = [l.strip() for l in body.splitlines() if "&&" in l and "||" in l]
-    if bad or trap:
+    if bad or trap or long:
         for cmd, stmt in bad:
             if cmd in ABSENT:
                 why = "is NOT built into the eMMC's U-Boot 2022.07"
@@ -90,6 +107,8 @@ def main():
                 why = ("is not on the allowed list; add it, with the 2022.07 config "
                        "symbol that provides it, if it is really needed")
             print(f"{path}: '{cmd}' {why}: {stmt}", file=sys.stderr)
+        for stmt in long:
+            print(f"{path}: {words_of(stmt)} words, U-Boot takes {MAX_WORDS}: {stmt}", file=sys.stderr)
         for l in trap:
             print(f"{path}: '&& ... ||' does not work in U-Boot's hush: {l}", file=sys.stderr)
         sys.exit(1)

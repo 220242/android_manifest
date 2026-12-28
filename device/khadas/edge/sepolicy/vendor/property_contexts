@@ -6,3 +6,5 @@ persist.vendor.edge1.hwdec_copy_threads u:object_r:vendor_edge1_hwdec_prop:s0 ex
 persist.vendor.edge1.hwdec_zerocopy     u:object_r:vendor_edge1_hwdec_prop:s0 exact bool
 persist.vendor.edge1.hwdec_zerocopy_hold u:object_r:vendor_edge1_hwdec_prop:s0 exact int
 persist.vendor.edge1.hdmi_surround      u:object_r:vendor_edge1_audio_prop:s0 exact int
+vendor.edge1.ctl                        u:object_r:vendor_edge1_ctl_prop:s0 exact string
+vendor.edge1.ctl_result                 u:object_r:vendor_edge1_ctl_prop:s0 exact string

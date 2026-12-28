@@ -91,7 +91,8 @@ PRODUCT_COPY_FILES += \
 # logcat) and the synced tree's module list, these were missing and are needed on
 # a TV box without GMS:
 #
-#   TvSampleLeanbackLauncher  AOSP's leanback launcher (device/google/atv): HOME
+#   Edge1Home                 HOME and the clock screensaver (apps/Edge1Home). Up to
+#                             card 32 it was TvSampleLeanbackLauncher, AOSP's sample
 #   TvProvision               AOSP's stand-in for a setup wizard: marks the device
 #                             provisioned and user setup complete on first boot,
 #                             then disables itself. Without one nothing does
@@ -132,8 +133,7 @@ PRODUCT_PACKAGES += \
 $(call inherit-product-if-exists, vendor/edge1/apps/apps.mk)
 
 PRODUCT_PACKAGES += \
-    TvSampleLeanbackLauncher \
-    privapp_whitelist_com.example.sampleleanbacklauncher \
+    Edge1Home \
     TvProvision \
     privapp_whitelist_com.android.tv.provision \
     LeanbackIME \
@@ -145,6 +145,11 @@ PRODUCT_PACKAGES += \
 # card 16's AudioService logged "SoundPool could not load file" for all six. The
 # TV set is the one Google's own TV products use.
 $(call inherit-product-if-exists, frameworks/base/data/sounds/AudioTv.mk)
+
+# The boot animation, drawn with the kernel's logo by build/dev/make-logo.py; Android
+# has none of its own but the word ANDROID.
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/media/bootanimation.zip:$(TARGET_COPY_OUT_PRODUCT)/media/bootanimation.zip
 
 # Leanback/TV device overlays (density, HDMI-driven screen config, no rotation).
 DEVICE_PACKAGE_OVERLAYS += $(LOCAL_PATH)/overlay
