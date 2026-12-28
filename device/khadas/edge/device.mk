@@ -778,6 +778,7 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/bin/edge1-install-boot.sh:$(TARGET_COPY_OUT_VENDOR)/bin/edge1-install-boot.sh \
     $(LOCAL_PATH)/bin/edge1-bootwatch.sh:$(TARGET_COPY_OUT_VENDOR)/bin/edge1-bootwatch.sh \
     $(LOCAL_PATH)/bin/edge1-ctl.sh:$(TARGET_COPY_OUT_VENDOR)/bin/edge1-ctl.sh \
+    $(LOCAL_PATH)/bin/edge1-reset.sh:$(TARGET_COPY_OUT_VENDOR)/bin/edge1-reset.sh \
     $(LOCAL_PATH)/flash/partitions.tsv:$(TARGET_COPY_OUT_VENDOR)/etc/edge1-partitions.tsv
 
 # sgdisk writes the GPT on the target. It is not assumed to be present: it comes

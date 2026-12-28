@@ -61,6 +61,26 @@ while IFS= read -r src; do
     fi
 done < <(grep -hoE '(\$\(LOCAL_PATH\)|device/khadas/edge)/[A-Za-z0-9_./-]+' \
             "$DEV/device.mk" "$DEV"/firmware/*.mk 2>/dev/null | sort -u)
+# And the other way round: a script in bin/ or a file in init/ that no line installs, or
+# one an .rc runs that is not installed under that name. init only logs a missing
+# program: card 33's first build had no edge1-reset.sh, and a factory reset kept the data.
+installs() { grep -qE "^[^#]*:\\\$\(TARGET_COPY_OUT_[A-Z_]+\)/$1( |\$)" "$DEV/device.mk"; }
+for f in "$DEV"/bin/* "$DEV"/init/*; do
+    rel="${f#"$DEV"/}"
+    if grep -qE "^[^#]*\\\$\(LOCAL_PATH\)/${rel//./\\.}:" "$DEV/device.mk"; then
+        ok "$rel is installed"
+    else
+        err "$rel is in the tree, but device.mk does not install it"
+    fi
+done
+while IFS= read -r path; do
+    if installs "${path//./\\.}"; then
+        ok "/vendor/$path, which an .rc runs, is installed"
+    else
+        err "an .rc runs /vendor/$path, but device.mk does not install it"
+    fi
+done < <(grep -hvE '^\s*#' "$DEV"/init/*.rc | grep -oE '/vendor/bin/edge1[A-Za-z0-9_.-]+' \
+            | sed 's|^/vendor/||' | sort -u)
 echo
 
 # --- 3. BoardConfig file references -------------------------------------------
